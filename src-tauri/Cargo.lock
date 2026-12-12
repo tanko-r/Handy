@@ -1795,8 +1795,6 @@ dependencies = [
 [[package]]
 name = "ferrous-opencc"
 version = "0.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7604efd2d4d8ee72dcbf7b24b604d7a4c764dfab40152bbe12ae241f784560b"
 dependencies = [
  "anyhow",
  "bincode",
@@ -2466,6 +2464,7 @@ dependencies = [
  "arboard",
  "chrono",
  "clap",
+ "cmake",
  "earshot",
  "enigo",
  "env_filter",
@@ -2479,6 +2478,7 @@ dependencies = [
  "hound",
  "isolang",
  "libc",
+ "libloading 0.8.9",
  "log",
  "natural",
  "objc2",
@@ -3312,7 +3312,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6e9ec52138abedcc58dc17a7c6c0c00a2bdb4f3427c7f63fa97fd0d859155caf"
 dependencies = [
  "gtk-sys",
- "libloading",
+ "libloading 0.7.4",
  "once_cell",
 ]
 
@@ -3339,6 +3339,16 @@ checksum = "b67380fd3b2fbe7527a606e18729d21c6f3951633d0500574c4dc22d2d638b9f"
 dependencies = [
  "cfg-if",
  "winapi",
+]
+
+[[package]]
+name = "libloading"
+version = "0.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d7c4b02199fee7c5d21a5ae7d8cfa79a6ef5bb2fc834d6e9058e89c825efdc55"
+dependencies = [
+ "cfg-if",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -7342,24 +7352,28 @@ dependencies = [
 
 [[package]]
 name = "transcribe-cpp"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6cf6687b4c73890aea4515632afb1586d48998f22f38e02e3cfbcd7d1543cd4a"
+version = "0.6.0"
 dependencies = [
  "log",
  "serde",
  "thiserror 2.0.18",
  "transcribe-cpp-sys",
+ "transcribe-cpp-types",
 ]
 
 [[package]]
 name = "transcribe-cpp-sys"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "32f94fb1e9a3033101bbd500d02993cfc95e315f24417038fd42f1fd80e1059a"
+version = "0.6.0"
 dependencies = [
  "cmake",
  "serde_json",
+]
+
+[[package]]
+name = "transcribe-cpp-types"
+version = "0.6.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

@@ -1,3 +1,8 @@
+//! With the local `in-process` feature (enabled by default), CPU inference runs
+//! on a joined application thread. Native crashes affect the app, and a cancel
+//! discards results once the native call returns. The process transport below
+//! remains available with `--no-default-features`.
+//!
 //! Process isolation for transcribe.cpp.
 //!
 //! All transcribe.cpp native code (backend init, device enumeration, model
@@ -34,13 +39,17 @@ pub use supervisor::{
 };
 
 /// Hidden first argument that turns the executable into a worker.
+#[cfg(not(feature = "in-process"))]
 pub const WORKER_FLAG: &str = "--transcribe-worker";
 /// Worker argument: register only the CPU backends.
+#[cfg(not(feature = "in-process"))]
 const CPU_ONLY_FLAG: &str = "--cpu-only";
+#[cfg(not(feature = "in-process"))]
 const LOG_LEVEL_ENV: &str = "HANDY_TRANSCRIBE_WORKER_LOG";
 
 /// Whether this process was launched as a transcription worker. Checked in
 /// `main` before CLI parsing, Tauri, or single-instance handling.
+#[cfg(not(feature = "in-process"))]
 pub fn is_worker_invocation() -> bool {
     std::env::args_os()
         .nth(1)
@@ -48,6 +57,7 @@ pub fn is_worker_invocation() -> bool {
 }
 
 /// Run the worker until the parent closes its stdin. Returns the exit code.
+#[cfg(not(feature = "in-process"))]
 pub fn run_worker() -> i32 {
     worker::run()
 }

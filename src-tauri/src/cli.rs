@@ -61,4 +61,20 @@ pub struct CliArgs {
     /// Emit --transcribe-file results as JSON.
     #[arg(long)]
     pub json: bool,
+
+    /// Enable the bundled local formatter on the separate post-processing shortcut.
+    #[arg(long)]
+    pub enable_local_formatter: bool,
+
+    /// Format a UTF-8 transcript file headlessly and exit (no audio capture).
+    #[arg(long, value_name = "TEXT")]
+    pub format_text: Option<PathBuf>,
+
+    /// Apply the optional formatter after --transcribe-file.
+    #[arg(long, requires = "transcribe_file")]
+    pub post_process: bool,
+
+    /// Format and replace the current Windows text selection, without audio.
+    #[arg(long)]
+    pub format_selection: bool,
 }

@@ -4,12 +4,12 @@
  */
 import {
   accuracyGrade,
-  catalog,
   languageIdentity,
   modelMatchesLanguage,
   type CatalogModel,
   type MachineTier,
 } from "@handy-computer/models";
+import { catalog } from "./data";
 import type { GradeLetter } from "@/components/shared/GradeChip";
 
 export type { CatalogModel, MachineTier };

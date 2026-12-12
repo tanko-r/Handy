@@ -7,6 +7,17 @@ use crate::settings::{
     get_settings, update_checks_forced_disabled, write_settings, AppSettings, LogLevel,
 };
 use crate::utils::cancel_current_operation;
+
+#[tauri::command]
+#[specta::specta]
+pub fn finish_and_format_recording(app: AppHandle) -> Result<(), String> {
+    if !get_settings(&app).post_process_enabled {
+        return Err("Enable post-processing before using this button".into());
+    }
+    app.state::<crate::TranscriptionCoordinator>()
+        .finish_and_format();
+    Ok(())
+}
 use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
 

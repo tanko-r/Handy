@@ -918,6 +918,26 @@ pub fn paste(text: String, app_handle: AppHandle) -> Result<PasteOutcome, String
     Ok(PasteOutcome::Blocked)
 }
 
+/// Selection edits never auto-submit or append dictation's trailing space.
+/// Verify after waiting for the paste lock/delay, immediately before injection.
+pub fn replace_selected(
+    text: String,
+    app: AppHandle,
+    verify: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let _paste = PASTE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut settings = get_settings(&app);
+    std::thread::sleep(Duration::from_millis(settings.paste_delay_ms));
+    settings.paste_delay_ms = 0;
+    settings.auto_submit = false;
+    settings.append_trailing_space = false;
+    verify()?;
+    if crate::utils::foreground_window_is_elevated() {
+        return Err("Cannot replace text in an elevated window".into());
+    }
+    paste_as_configured(text, app, settings)
+}
+
 fn paste_as_configured(
     text: String,
     app_handle: AppHandle,

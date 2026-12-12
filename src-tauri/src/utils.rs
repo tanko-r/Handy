@@ -219,6 +219,7 @@ unsafe fn process_integrity_level(
 /// Centralized cancellation function that can be called from anywhere in the app.
 /// Handles cancelling both recording and transcription operations and updates UI state.
 pub fn cancel_current_operation(app: &AppHandle) {
+    crate::selected_text::cancel();
     info!("Initiating operation cancellation...");
 
     // Unregister the cancel shortcut asynchronously

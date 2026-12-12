@@ -104,6 +104,7 @@ const CANCELLATION_POLL_INTERVAL: Duration = Duration::from_millis(25);
 /// client only bounds connecting, so an endpoint that accepts the request and
 /// never answers would otherwise hold the dictation until a proxy gives up.
 const POST_PROCESS_TIMEOUT: Duration = Duration::from_secs(60);
+const LOCAL_POST_PROCESS_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// Bumped per recording session, so a late paste from an earlier session
 /// doesn't reset the tray or hide the overlay of a newer one.
@@ -134,6 +135,21 @@ pub trait ShortcutAction: Send + Sync {
 // Transcribe Action
 struct TranscribeAction {
     post_process: bool,
+}
+
+pub fn finish_recording_with_formatting(app: &AppHandle, binding: &str) {
+    TranscribeAction { post_process: true }.stop(app, binding, "overlay-checkmark");
+}
+
+struct FormatSelectionAction;
+impl ShortcutAction for FormatSelectionAction {
+    fn start(&self, app: &AppHandle, _: &str, _: &str) {
+        if get_settings(app).post_process_enabled {
+            app.state::<crate::TranscriptionCoordinator>()
+                .format_selection(crate::selected_text::foreground());
+        }
+    }
+    fn stop(&self, _: &AppHandle, _: &str, _: &str) {}
 }
 
 /// Field name for structured output JSON schema
@@ -183,7 +199,10 @@ fn non_blank_post_processed_text(text: String) -> Option<String> {
     }
 }
 
-async fn complete_unless_cancelled<F, C>(operation: F, is_cancelled: C) -> Option<F::Output>
+pub(crate) async fn complete_unless_cancelled<F, C>(
+    operation: F,
+    is_cancelled: C,
+) -> Option<F::Output>
 where
     F: Future,
     C: Fn() -> bool,
@@ -216,6 +235,32 @@ enum PostProcessOutcome {
     /// The user asked for it, but it couldn't run or produced nothing, so the
     /// transcript goes out as it is.
     Failed,
+    FailedWithReason(String),
+}
+
+async fn local_post_process(
+    model: String,
+    instruction: String,
+    transcription: &str,
+    custom_words: &[String],
+) -> PostProcessOutcome {
+    match crate::local_formatter::format(
+        model,
+        instruction,
+        transcription.to_owned(),
+        custom_words.to_vec(),
+    )
+    .await
+    {
+        Ok(text) => PostProcessOutcome::Done(text),
+        Err(error) => {
+            warn!(
+                "Local formatting failed: {}. Keeping the original transcription.",
+                error
+            );
+            PostProcessOutcome::FailedWithReason(error)
+        }
+    }
 }
 
 async fn post_process_transcription(
@@ -249,6 +294,15 @@ async fn post_process_transcription(
         return PostProcessOutcome::Failed;
     }
 
+    // These fine-tunes require a fixed user-only prompt. The generic prompt
+    // editor must not alter their protocol or gate them on a saved prompt ID.
+    if provider.id == crate::local_formatter::PROVIDER_ID
+        && crate::local_formatter::uses_training_prompt(&model)
+    {
+        return local_post_process(model, String::new(), transcription, &settings.custom_words)
+            .await;
+    }
+
     let selected_prompt_id = match &settings.post_process_selected_prompt_id {
         Some(id) => id.clone(),
         None => {
@@ -275,6 +329,16 @@ async fn post_process_transcription(
     if prompt.trim().is_empty() {
         debug!("Post-processing skipped because the selected prompt is empty");
         return PostProcessOutcome::Failed;
+    }
+
+    if provider.id == crate::local_formatter::PROVIDER_ID {
+        return local_post_process(
+            model,
+            build_system_prompt(&prompt),
+            transcription,
+            &settings.custom_words,
+        )
+        .await;
     }
 
     debug!(
@@ -453,6 +517,7 @@ pub(crate) struct ProcessedTranscription {
     pub post_process_prompt: Option<String>,
     /// `final_text` is the bare transcript because post-processing failed.
     pub post_process_failed: bool,
+    pub post_process_error: Option<String>,
 }
 
 pub(crate) async fn process_transcription_output(
@@ -465,29 +530,42 @@ pub(crate) async fn process_transcription_output(
     let mut post_processed_text: Option<String> = None;
     let mut post_process_prompt: Option<String> = None;
     let mut post_process_failed = false;
+    let mut post_process_error = None;
 
     if post_process {
-        // A reply that's blank once cleaned is no better than none.
-        let outcome = match tokio::time::timeout(
-            POST_PROCESS_TIMEOUT,
-            post_process_transcription(&settings, &final_text),
-        )
-        .await
-        {
-            Ok(PostProcessOutcome::Done(text)) => non_blank_post_processed_text(text)
-                .map_or(PostProcessOutcome::Failed, PostProcessOutcome::Done),
-            Ok(outcome) => outcome,
-            Err(_) => {
-                warn!(
-                    "Post-processing timed out after {:?}; pasting the original transcription",
-                    POST_PROCESS_TIMEOUT
-                );
-                PostProcessOutcome::Failed
-            }
+        // The local native budget excludes model loading and lock contention.
+        // Leave room for both; network providers retain their existing budget.
+        let timeout = if settings.post_process_provider_id == crate::local_formatter::PROVIDER_ID {
+            LOCAL_POST_PROCESS_TIMEOUT
+        } else {
+            POST_PROCESS_TIMEOUT
         };
+        // A reply that's blank once cleaned is no better than none.
+        let outcome =
+            match tokio::time::timeout(timeout, post_process_transcription(&settings, &final_text))
+                .await
+            {
+                Ok(PostProcessOutcome::Done(text)) => non_blank_post_processed_text(text)
+                    .map_or(PostProcessOutcome::Failed, PostProcessOutcome::Done),
+                Ok(outcome) => outcome,
+                Err(_) => {
+                    warn!(
+                        "Post-processing timed out after {:?}; pasting the original transcription",
+                        timeout
+                    );
+                    PostProcessOutcome::FailedWithReason(format!(
+                        "Post-processing exceeded the {}-second limit; the original text was kept",
+                        timeout.as_secs()
+                    ))
+                }
+            };
         match outcome {
             PostProcessOutcome::Skipped => {}
             PostProcessOutcome::Failed => post_process_failed = true,
+            PostProcessOutcome::FailedWithReason(reason) => {
+                post_process_failed = true;
+                post_process_error = Some(reason);
+            }
             PostProcessOutcome::Done(processed_text) => {
                 post_processed_text = Some(processed_text.clone());
                 final_text = processed_text;
@@ -510,6 +588,7 @@ pub(crate) async fn process_transcription_output(
         post_processed_text,
         post_process_prompt,
         post_process_failed,
+        post_process_error,
     }
 }
 
@@ -891,6 +970,7 @@ impl ShortcutAction for TranscribeAction {
                                 let ah_clone = ah.clone();
                                 let paste_time = Instant::now();
                                 let post_process_failed = processed.post_process_failed;
+                                let post_process_error = processed.post_process_error;
                                 let rm_for_paste = Arc::clone(&rm);
                                 // Taken before the paste thread exists, and so
                                 // before the next session can start.
@@ -928,10 +1008,16 @@ impl ShortcutAction for TranscribeAction {
                                                         );
                                                     }
                                                     let notice = post_process_failed.then(|| {
-                                                        Notice::new(
+                                                        let notice = Notice::new(
                                                             NoticeCode::PostProcessFailed,
                                                             NoticeSource::Dictation,
-                                                        )
+                                                        );
+                                                        match post_process_error {
+                                                            Some(reason) => {
+                                                                notice.with_detail(reason)
+                                                            }
+                                                            None => notice,
+                                                        }
                                                     });
                                                     (TranscriptionOutcome::Typed, notice)
                                                 }
@@ -1102,6 +1188,10 @@ pub static ACTION_MAP: Lazy<HashMap<String, Arc<dyn ShortcutAction>>> = Lazy::ne
     map.insert(
         "cancel".to_string(),
         Arc::new(CancelAction) as Arc<dyn ShortcutAction>,
+    );
+    map.insert(
+        "format_selection".to_string(),
+        Arc::new(FormatSelectionAction) as Arc<dyn ShortcutAction>,
     );
     map.insert(
         "test".to_string(),

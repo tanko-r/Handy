@@ -1,0 +1,5 @@
+Vendored ferrous-opencc 0.2.3 from the Cargo registry.
+Local change: skip unused C header generation when cross-compiling.
+Dictionary generation and Rust conversion code are unchanged.
+Project: https://github.com/apoint123/ferrous-opencc
+License: Apache-2.0 (see LICENSE).

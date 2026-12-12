@@ -731,6 +731,15 @@ fn default_post_process_provider_id() -> String {
 fn default_post_process_providers() -> Vec<PostProcessProvider> {
     let mut providers = vec![
         PostProcessProvider {
+            id: crate::local_formatter::PROVIDER_ID.to_string(),
+            label: "Local Formatter".to_string(),
+            base_url: "local-formatter://offline".to_string(),
+            allow_base_url_edit: false,
+            models_endpoint: None,
+            supports_structured_output: false,
+            api_format: PostProcessApiFormat::OpenAi,
+        },
+        PostProcessProvider {
             id: "openai".to_string(),
             label: "OpenAI".to_string(),
             base_url: "https://api.openai.com/v1".to_string(),
@@ -837,6 +846,9 @@ fn default_post_process_api_keys() -> SecretMap {
 }
 
 fn default_model_for_provider(provider_id: &str) -> String {
+    if provider_id == crate::local_formatter::PROVIDER_ID {
+        return crate::local_formatter::MODEL.to_string();
+    }
     if provider_id == APPLE_INTELLIGENCE_PROVIDER_ID {
         return APPLE_INTELLIGENCE_DEFAULT_MODEL_ID.to_string();
     }
@@ -889,6 +901,18 @@ fn default_typing_tool() -> TypingTool {
 
 fn ensure_post_process_defaults(settings: &mut AppSettings) -> bool {
     let mut changed = false;
+    if !settings
+        .post_process_prompts
+        .iter()
+        .any(|p| p.id == crate::local_formatter::PROMPT_ID)
+    {
+        settings.post_process_prompts.push(LLMPrompt {
+            id: crate::local_formatter::PROMPT_ID.to_string(),
+            name: "Format Dictation".to_string(),
+            prompt: format!("{}\n\n${{output}}", crate::local_formatter::INSTRUCTION),
+        });
+        changed = true;
+    }
     for provider in default_post_process_providers() {
         // Use match to do a single lookup - either sync existing or add new
         match settings
@@ -995,6 +1019,20 @@ pub fn get_default_settings() -> AppSettings {
                 .to_string(),
             default_binding: default_post_process_shortcut.to_string(),
             current_binding: default_post_process_shortcut.to_string(),
+        },
+    );
+    #[cfg(target_os = "windows")]
+    let selection_shortcut = "ctrl+alt+space";
+    #[cfg(not(target_os = "windows"))]
+    let selection_shortcut = "ctrl+alt+shift+f";
+    bindings.insert(
+        "format_selection".to_string(),
+        ShortcutBinding {
+            id: "format_selection".to_string(),
+            name: "Format Selected Text".to_string(),
+            description: "Formats selected text without recording audio.".to_string(),
+            default_binding: selection_shortcut.to_string(),
+            current_binding: selection_shortcut.to_string(),
         },
     );
     bindings.insert(
@@ -1149,7 +1187,18 @@ pub fn get_settings(app: &AppHandle) -> AppSettings {
         }
 
         // Merge in any bindings added since this store was written.
-        for (key, value) in get_default_settings().bindings {
+        for (key, mut value) in get_default_settings().bindings {
+            // An added default must not take an existing customized hotkey.
+            if key == "format_selection"
+                && settings.bindings.values().any(|binding| {
+                    binding.id != key
+                        && binding
+                            .current_binding
+                            .eq_ignore_ascii_case(&value.current_binding)
+                })
+            {
+                value.current_binding.clear();
+            }
             if let std::collections::hash_map::Entry::Vacant(entry) = settings.bindings.entry(key) {
                 debug!("Adding missing binding: {}", entry.key());
                 entry.insert(value);

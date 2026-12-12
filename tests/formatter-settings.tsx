@@ -1,0 +1,21 @@
+import React from "react";
+import { createRoot } from "react-dom/client";
+import { mockIPC } from "@tauri-apps/api/mocks";
+import type { AppSettings } from "../src/bindings";
+import "../src/App.css";
+const files = ["qwen3-0.6b-cleanup-q8_0.gguf", "qwen35-0.8b-muesli-v15-Q8_0.gguf", "lfm3-1.7b-muesli-v15-Q8_0.gguf"];
+const settings = {post_process_provider_id:"local_formatter",post_process_providers:[{id:"local_formatter",label:"Local Formatter (Offline)",base_url:"",api_format:"openai"}],post_process_models:{local_formatter:files[0]}} as unknown as AppSettings;
+(window as any).formatterCommands = [];
+(window as any).__TAURI_OS_PLUGIN_INTERNALS__ = {platform:"windows",family:"windows",arch:"x86_64",type:"windows",version:"test"};
+mockIPC((cmd, args) => {
+  (window as any).formatterCommands.push({cmd,args});
+  if (cmd === "get_app_settings") return settings;
+  if (cmd === "fetch_post_process_models") return files;
+  if (cmd === "change_post_process_model_setting") settings.post_process_models["local_formatter"] = (args as any).model;
+  return null;
+}, {shouldMockEvents:true});
+await import("../src/i18n");
+const { useSettingsStore } = await import("../src/stores/settingsStore");
+useSettingsStore.setState({settings,isLoading:false});
+const { PostProcessingSettingsApi } = await import("../src/components/settings/post-processing/PostProcessingSettings");
+createRoot(document.getElementById("root")!).render(<PostProcessingSettingsApi/>);

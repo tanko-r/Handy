@@ -17,14 +17,22 @@
 use super::protocol::{
     encode_message, read_message, DeviceInfo, DeviceSelector, LoadedInfo, Request, Response,
 };
+#[cfg(not(feature = "in-process"))]
 use super::worker::LOG_LINE_PREFIX;
+#[cfg(not(feature = "in-process"))]
 use super::{CPU_ONLY_FLAG, LOG_LEVEL_ENV, WORKER_FLAG};
-use log::{debug, error, info, warn, Level};
+#[cfg(not(feature = "in-process"))]
+use log::Level;
+use log::{debug, error, info, warn};
+#[cfg(not(feature = "in-process"))]
 use std::collections::VecDeque;
 use std::fmt;
-use std::io::{self, BufRead, BufReader, Write};
+use std::io;
+#[cfg(not(feature = "in-process"))]
+use std::io::{BufRead, BufReader, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
+#[cfg(not(feature = "in-process"))]
 use std::process::{Child, ChildStdin, ChildStdout, Command as ProcessCommand, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard};
@@ -41,9 +49,11 @@ const LOAD_TIMEOUT: Duration = Duration::from_secs(180);
 /// Floor for stream calls that do no decoding (begin, reset).
 const CALL_FLOOR: Duration = Duration::from_secs(30);
 /// How long a worker gets to exit after its stdin closes before it's killed.
+#[cfg(not(feature = "in-process"))]
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 /// Native stderr lines kept for crash reports (a `GGML_ASSERT` message lands
 /// here right before an abort).
+#[cfg(not(feature = "in-process"))]
 const STDERR_TAIL_LINES: usize = 64;
 const SAMPLE_RATE: f64 = 16_000.0;
 
@@ -336,11 +346,11 @@ impl EngineSupervisor {
     /// Without `gpu_allowed`, every worker is CPU-only, so no GPU driver is
     /// ever loaded.
     pub fn new(gpu_allowed: bool) -> Self {
-        #[cfg(all(unix, not(test)))]
+        #[cfg(all(unix, not(test), not(feature = "in-process")))]
         record_launched_exe();
         let (commands, queue) = mpsc::channel();
         let shared = Arc::new(Shared {
-            gpu_allowed,
+            gpu_allowed: gpu_allowed && !cfg!(feature = "in-process"),
             ..Shared::default()
         });
         let owner = Owner {
@@ -478,8 +488,14 @@ impl EngineSupervisor {
         // Taking the call tells the owner its worker was killed.
         if let Some(call) = lock(&self.shared.in_flight).take() {
             info!(
-                "Cancelling the {} by stopping its worker (pid {})",
-                call.what, call.control.pid
+                "Cancelling {}; {} (pid {})",
+                call.what,
+                if cfg!(feature = "in-process") {
+                    "discarding result after the native call returns"
+                } else {
+                    "stopping worker"
+                },
+                call.control.pid
             );
             call.control.kill();
         }
@@ -567,6 +583,7 @@ fn not_loaded() -> EngineError {
 
 /// How a call to the worker failed.
 #[derive(Debug)]
+#[cfg_attr(feature = "in-process", allow(dead_code))]
 enum Failure {
     /// The worker process could not be started.
     Spawn(io::Error),
@@ -596,7 +613,15 @@ impl Failure {
 impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Failure::Spawn(e) => write!(f, "failed to start transcription worker: {e}"),
+            Failure::Spawn(e) => write!(
+                f,
+                "failed to start transcription {}: {e}",
+                if cfg!(feature = "in-process") {
+                    "thread"
+                } else {
+                    "worker"
+                }
+            ),
             Failure::Remote(message) => f.write_str(message),
             Failure::Crashed(detail) => write!(f, "transcription worker crashed ({detail})"),
             Failure::Hung(t) => write!(f, "transcription worker did not respond within {t:?}"),
@@ -730,6 +755,9 @@ impl Owner {
     /// The spec a fresh worker should load: CPU while the GPU is marked
     /// unavailable, unless the device was chosen explicitly.
     fn effective_spec(&self, spec: &LoadSpec) -> LoadSpec {
+        if cfg!(feature = "in-process") {
+            return spec.cpu();
+        }
         if spec.pinned() || spec.cpu_only() || !self.shared.gpu_unavailable() {
             return spec.clone();
         }
@@ -1120,17 +1148,24 @@ fn pending_ms(update: &StreamUpdate) -> i64 {
         .max(0)
 }
 
+#[cfg(feature = "in-process")]
+mod in_process;
+#[cfg(feature = "in-process")]
+use in_process::{Control, Worker};
+
 // --- Worker process handle ------------------------------------------------
 
 /// The parts of a worker that other threads touch: its stdin queue and the
 /// process (to kill it). Every write goes through the one writer thread, so
 /// a cancel can never interleave with a large frame.
+#[cfg(not(feature = "in-process"))]
 struct Control {
     pid: u32,
     child: Mutex<Child>,
     stdin: Mutex<Option<mpsc::Sender<Vec<u8>>>>,
 }
 
+#[cfg(not(feature = "in-process"))]
 impl Control {
     fn send(&self, frame: Vec<u8>) -> bool {
         lock(&self.stdin)
@@ -1152,6 +1187,7 @@ impl Control {
 /// request/response. Dropping it closes the worker's stdin, gives it
 /// [`SHUTDOWN_GRACE`] to exit, kills it otherwise, and reaps it: once
 /// dropped, the worker is gone.
+#[cfg(not(feature = "in-process"))]
 struct Worker {
     control: Arc<Control>,
     responses: mpsc::Receiver<Response>,
@@ -1161,6 +1197,7 @@ struct Worker {
     info: Option<LoadedInfo>,
 }
 
+#[cfg(not(feature = "in-process"))]
 impl Worker {
     /// Start a worker process. A `cpu_only` worker never registers a GPU
     /// backend.
@@ -1357,6 +1394,7 @@ impl Worker {
     }
 }
 
+#[cfg(not(feature = "in-process"))]
 impl Drop for Worker {
     fn drop(&mut self) {
         self.control.close_stdin();
@@ -1376,6 +1414,7 @@ impl Drop for Worker {
 
 /// Wait up to `timeout` for `child` to exit. `None` if it is still running
 /// (or its status can't be read).
+#[cfg(not(feature = "in-process"))]
 fn wait_exit(child: &mut Child, timeout: Duration) -> Option<ExitStatus> {
     let deadline = Instant::now() + timeout;
     loop {
@@ -1389,17 +1428,17 @@ fn wait_exit(child: &mut Child, timeout: Duration) -> Option<ExitStatus> {
 
 /// Worker processes started and not yet reaped. Every worker is reaped when
 /// its handle drops, so this is exactly the worker processes still alive.
-#[cfg(test)]
+#[cfg(all(test, not(feature = "in-process")))]
 static LIVE_WORKERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// The file Handy was started from, with its identity (device and inode),
 /// recorded at startup; see [`worker_exe`]. `None` if either couldn't be
 /// read, which skips the check.
-#[cfg(all(unix, not(test)))]
+#[cfg(all(unix, not(test), not(feature = "in-process")))]
 static LAUNCHED_EXE: std::sync::OnceLock<Option<(PathBuf, (u64, u64))>> =
     std::sync::OnceLock::new();
 
-#[cfg(all(unix, not(test)))]
+#[cfg(all(unix, not(test), not(feature = "in-process")))]
 fn file_id(path: &std::path::Path) -> io::Result<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
     let metadata = std::fs::metadata(path)?;
@@ -1407,7 +1446,7 @@ fn file_id(path: &std::path::Path) -> io::Result<(u64, u64)> {
 }
 
 /// Must run before an upgrade can replace the file, so at startup.
-#[cfg(all(unix, not(test)))]
+#[cfg(all(unix, not(test), not(feature = "in-process")))]
 fn record_launched_exe() {
     LAUNCHED_EXE.get_or_init(|| {
         std::env::current_exe()
@@ -1428,7 +1467,7 @@ fn record_launched_exe() {
 /// restart fixes that, so refuse to start one and say so. Windows locks a
 /// running executable against replacement. On Linux the worker runs from
 /// `/proc/self/exe`, which is this binary even once its file is replaced.
-#[cfg(not(test))]
+#[cfg(all(not(test), not(feature = "in-process")))]
 fn worker_exe() -> io::Result<PathBuf> {
     #[cfg(unix)]
     if let Some((path, launched)) = LAUNCHED_EXE.get().and_then(Option::as_ref) {
@@ -1449,6 +1488,7 @@ fn encode_request(request: &Request, pcm: Option<&[f32]>) -> Result<Vec<u8>, Fai
         .map_err(|e| Failure::Remote(format!("failed to encode request: {e}")))
 }
 
+#[cfg(not(feature = "in-process"))]
 fn write_frames(mut stdin: ChildStdin, frames: mpsc::Receiver<Vec<u8>>) {
     // Ends when the handle closes stdin (dropping it here sends EOF) or the
     // worker is gone.
@@ -1463,6 +1503,7 @@ fn write_frames(mut stdin: ChildStdin, frames: mpsc::Receiver<Vec<u8>>) {
     }
 }
 
+#[cfg(not(feature = "in-process"))]
 fn read_responses(stdout: ChildStdout, responses: mpsc::Sender<Response>) {
     let mut stdout = BufReader::new(stdout);
     loop {
@@ -1495,6 +1536,7 @@ fn request_name(request: &Request) -> &'static str {
 
 /// Re-log a worker stderr line in the parent. Structured lines keep their
 /// level; anything else is raw native output.
+#[cfg(not(feature = "in-process"))]
 fn forward_worker_log(line: &str) {
     const TARGET: &str = "transcribe_worker";
     if let Some(rest) = line.strip_prefix(LOG_LINE_PREFIX) {
@@ -1548,7 +1590,7 @@ mod unit_tests {
 /// `HANDY_TRANSCRIBE_WORKER_EXE=target/debug/handy HANDY_TEST_MODEL=<gguf>
 ///  HANDY_TEST_WAV=<16 kHz mono wav> cargo test --lib engine_supervisor --
 ///  --ignored --nocapture --test-threads=1`
-#[cfg(test)]
+#[cfg(all(test, not(feature = "in-process")))]
 mod tests {
     use super::*;
 

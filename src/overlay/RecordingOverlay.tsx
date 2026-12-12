@@ -51,6 +51,8 @@ const RecordingOverlay: React.FC = () => {
   // Stay visually in an arming state until the backend processes the first
   // actual microphone sample chunk.
   const [captureReady, setCaptureReady] = useState(false);
+  const [formatEnabled, setFormatEnabled] = useState(false);
+  const [formatRequested, setFormatRequested] = useState(false);
   // Recording starts while the model loads in the background. Say so, otherwise
   // a cold start looks like an empty Live preview that ignores speech, then a
   // hung "Transcribing..." spinner. Once recording stops, any in-flight load is
@@ -107,6 +109,7 @@ const RecordingOverlay: React.FC = () => {
         // recording-ready while the awaits below are in flight; resetting after
         // them would overwrite that event and leave the overlay stuck arming.
         if (overlayState === "recording" || overlayState === "streaming") {
+          setFormatRequested(false);
           setCaptureReady(false);
           smoothedLevelsRef.current = Array(16).fill(0);
           setLevels(Array(WAVE_BARS).fill(0));
@@ -119,6 +122,7 @@ const RecordingOverlay: React.FC = () => {
         try {
           const settings = await commands.getAppSettings();
           if (settings.status === "ok") {
+            setFormatEnabled(settings.data.post_process_enabled ?? false);
             setPosition(
               settings.data.overlay_position === "top" ? "top" : "bottom",
             );
@@ -310,6 +314,33 @@ const RecordingOverlay: React.FC = () => {
     </button>
   );
 
+  const finishAndFormatBtn = formatEnabled && (
+    <button
+      className="sx sformat"
+      aria-label={t("overlay.finishAndFormat")}
+      title={t("overlay.finishAndFormat")}
+      disabled={formatRequested}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={async (event) => {
+        event.stopPropagation();
+        setFormatRequested(true);
+        const result = await commands.finishAndFormatRecording();
+        if (result.status === "error") setFormatRequested(false);
+      }}
+    >
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path
+          d="M3 8 L6.5 11.5 L13 4.5"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          fill="none"
+        />
+      </svg>
+    </button>
+  );
+
   // dot (left) | waveform (center) | timer + cancel (right) — same structure for
   // pill & panel, so the Live morph is a pure width change.
   const listeningRow = (showTimer: boolean, showCancel: boolean) => (
@@ -320,6 +351,7 @@ const RecordingOverlay: React.FC = () => {
       {waveform}
       <div className="sbase-r">
         {showTimer && <span className="stimer">{fmtTime(elapsed)}</span>}
+        {showCancel && finishAndFormatBtn}
         {showCancel && cancelBtn}
       </div>
     </div>

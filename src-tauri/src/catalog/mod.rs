@@ -1,8 +1,8 @@
 //! The bundled, offline model catalog.
 //!
-//! `catalog.json` is a verbatim copy of the `@handy-computer/models` package's
-//! catalog (the version pinned in `package.json`; `bun run check:catalog`
-//! keeps the two identical). It lists every model transcribe.cpp publishes,
+//! `catalog.json` combines the pinned `@handy-computer/models` package with
+//! this custom build's `catalog.local.json` extension. `bun run check:catalog`
+//! verifies the merged result. It lists every model transcribe.cpp publishes,
 //! with pinned revisions, per-quant hashes and benchmark results, and marks
 //! the curated subset. It is compiled into the binary so Handy ships a
 //! complete model list with zero network access.
@@ -40,6 +40,7 @@ const MIRRORS: &[&str] = &["https://blob.handy.computer"];
 /// `(id, rank, recommended)`: rank is the editorial sort position (lower =
 /// higher); recommended is the small badged onboarding subset.
 const HANDY_RANKING: &[(&str, u32, bool)] = &[
+    ("cohere-transcribe-2.0-nano", 0, true),
     ("parakeet-unified-en-0.6b", 1, true),
     ("nemotron-3.5-asr-streaming-0.6b", 2, true),
     ("canary-180m-flash", 3, true),

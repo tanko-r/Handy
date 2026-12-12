@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSettings } from "../../../hooks/useSettings";
 import {
   commands,
@@ -111,7 +111,10 @@ export const usePostProcessProviderState = (): PostProcessProviderState => {
         const hasBaseUrl = (provider?.base_url ?? "").trim() !== "";
         const hasApiKey = apiKey.trim() !== "";
 
-        if (provider?.id === "custom" ? hasBaseUrl : hasApiKey) {
+        if (
+          provider?.id === "local_formatter" ||
+          (provider?.id === "custom" ? hasBaseUrl : hasApiKey)
+        ) {
           void fetchPostProcessModels(providerId);
         }
       }
@@ -228,7 +231,13 @@ export const usePostProcessProviderState = (): PostProcessProviderState => {
 
   const isCustomProvider = selectedProvider?.id === "custom";
 
-  // No automatic fetching - user must click refresh button
+  // Local files need no API configuration. Scan on opening these settings and
+  // retain the refresh control for models copied in while Handy is running.
+  useEffect(() => {
+    if (selectedProviderId === "local_formatter") {
+      void fetchPostProcessModels(selectedProviderId);
+    }
+  }, [selectedProviderId, fetchPostProcessModels]);
 
   return {
     providerOptions,

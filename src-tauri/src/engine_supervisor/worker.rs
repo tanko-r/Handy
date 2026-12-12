@@ -5,30 +5,42 @@
 //! A dedicated thread reads stdin so the parent's writes never block, and
 //! the worker exits the moment the parent goes away, even if hung.
 
-use super::protocol::{
-    read_message, write_message, DeviceInfo, DeviceSelector, LoadedInfo, Request, Response,
-};
+#[cfg(not(feature = "in-process"))]
+use super::protocol::{read_message, write_message};
+use super::protocol::{DeviceInfo, DeviceSelector, LoadedInfo, Request, Response};
+#[cfg(not(feature = "in-process"))]
 use super::{CPU_ONLY_FLAG, LOG_LEVEL_ENV};
-use log::{debug, error, warn, LevelFilter, Log, Metadata, Record};
+use log::{error, warn};
+#[cfg(not(feature = "in-process"))]
+use log::{LevelFilter, Log, Metadata, Record};
+#[cfg(not(feature = "in-process"))]
 use std::fs::File;
-use std::io::{self, BufReader, Write};
+use std::io;
+#[cfg(not(feature = "in-process"))]
+use std::io::{BufReader, Write};
 use std::path::Path;
 use std::sync::mpsc;
+#[cfg(not(feature = "in-process"))]
 use std::thread;
 use transcribe_cpp::{
-    Backend, BackendMask, DeviceType, ErrorKind, Feature, Model, ModelOptions, Session, Stream,
+    Backend, DeviceType, ErrorKind, Feature, Model, ModelOptions, Session, Stream,
 };
+
+#[cfg(not(feature = "in-process"))]
+use transcribe_cpp::BackendMask;
 
 /// Prefix on worker log lines so the parent can tell them apart from raw
 /// native output (e.g. a `GGML_ASSERT` message right before an abort).
+#[cfg(not(feature = "in-process"))]
 pub(super) const LOG_LINE_PREFIX: &str = "\u{1}";
 
 /// A request as handed from the stdin reader to the main loop.
-struct Incoming {
-    request: Request,
-    pcm: Vec<f32>,
+pub(super) struct Incoming {
+    pub(super) request: Request,
+    pub(super) pcm: Vec<f32>,
 }
 
+#[cfg(not(feature = "in-process"))]
 pub fn run() -> i32 {
     // The worker owns the per-run engine scratch, so it needs the same glibc
     // tuning as the app (#1792). Before anything allocates.
@@ -40,7 +52,7 @@ pub fn run() -> i32 {
     // Take the real stdout for the protocol before any native code runs, and
     // point fd 1 at stderr: ggml writes to stdout in places, and any stray
     // byte there would corrupt the protocol stream.
-    let protocol_out = match take_stdout_for_protocol() {
+    let mut protocol_out = match take_stdout_for_protocol() {
         Ok(file) => file,
         Err(e) => {
             eprintln!("transcribe worker: failed to claim stdout: {e}");
@@ -58,27 +70,37 @@ pub fn run() -> i32 {
         return 2;
     }
 
-    transcribe_cpp::init_logging();
-    // Registering a GPU backend runs its driver code, so this is where a
-    // broken driver crashes or hangs, before the hello is answered.
     let cpu_only = std::env::args_os().any(|arg| arg == CPU_ONLY_FLAG);
-    inject_fault("init", !cpu_only);
-    let init = if cpu_only {
-        transcribe_cpp::init_backends_with(None::<&Path>, BackendMask::CPU)
-    } else {
-        transcribe_cpp::init_backends_default()
-    };
-    // Init only fails when no compute device registered at all, which no
-    // other worker could fix either: the hello reports it.
-    let init_error = init
-        .err()
-        .map(|e| format!("Failed to initialize transcribe.cpp backends: {e}"));
-    debug!(
-        "transcribe.cpp allowed backends: {:#x}",
-        transcribe_cpp::allowed_backends().bits()
-    );
+    serve_requests(
+        requests,
+        |response| write_message(&mut protocol_out, &response, None),
+        cpu_only,
+    )
+}
 
-    let mut output = protocol_out;
+/// Shared engine loop. In-process builds send requests/responses through Rust
+/// channels, without redirecting stdio, installing a logger or exiting the app.
+pub(super) fn serve_requests(
+    requests: mpsc::Receiver<Incoming>,
+    mut respond: impl FnMut(Response) -> io::Result<()>,
+    cpu_only: bool,
+) -> i32 {
+    #[cfg(feature = "in-process")]
+    let init_error = crate::audio_toolkit::cpu_engine::init_cpu_backends()
+        .err()
+        .map(|e| e.to_string());
+    #[cfg(not(feature = "in-process"))]
+    let init_error = {
+        transcribe_cpp::init_logging();
+        inject_fault("init", !cpu_only);
+        let init = if cpu_only {
+            transcribe_cpp::init_backends_with(None::<&Path>, BackendMask::CPU)
+        } else {
+            transcribe_cpp::init_backends_default()
+        };
+        init.err()
+            .map(|e| format!("Failed to initialize transcribe.cpp backends: {e}"))
+    };
     let mut session: Option<(Session, LoadedInfo)> = None;
 
     while let Ok(Incoming { request, pcm }) = requests.recv() {
@@ -128,11 +150,11 @@ pub fn run() -> i32 {
             Request::StreamBegin { run, stream } => match session.as_mut() {
                 Some((session, info)) => match session.stream(&run, &stream) {
                     Ok(stream) => {
-                        if write_message(&mut output, &Response::Ok, None).is_err() {
+                        if respond(Response::Ok).is_err() {
                             return 1;
                         }
                         let on_gpu = info.on_gpu;
-                        if let Err(e) = serve_stream(stream, &requests, &mut output, on_gpu) {
+                        if let Err(e) = serve_stream(stream, &requests, &mut respond, on_gpu) {
                             error!("Protocol write failed during stream: {}", e);
                             return 1;
                         }
@@ -147,7 +169,7 @@ pub fn run() -> i32 {
                 Response::Error("no active stream".to_string())
             }
         };
-        if let Err(e) = write_message(&mut output, &response, None) {
+        if let Err(e) = respond(response) {
             error!("Protocol write failed: {}", e);
             return 1;
         }
@@ -157,7 +179,7 @@ pub fn run() -> i32 {
             crate::memory::trim_freed_memory();
         }
     }
-    // Unreachable in practice: the reader exits the process on EOF.
+    // In-process mode drops the session normally when its request channel closes.
     0
 }
 
@@ -167,6 +189,7 @@ pub fn run() -> i32 {
 /// skips C++ static destructors, so a model still alive at that point can't
 /// trip ggml-metal's teardown asserts, and the OS reclaims its CPU and GPU
 /// memory.
+#[cfg(not(feature = "in-process"))]
 fn read_requests(requests: mpsc::Sender<Incoming>) -> ! {
     let mut input = BufReader::new(io::stdin().lock());
     loop {
@@ -185,6 +208,7 @@ fn read_requests(requests: mpsc::Sender<Incoming>) -> ! {
     }
 }
 
+#[cfg(not(feature = "in-process"))]
 fn exit_now(code: i32) -> ! {
     let _ = io::stderr().flush();
     // SAFETY: `_exit` only ends the process; nothing runs afterwards.
@@ -195,14 +219,14 @@ fn exit_now(code: i32) -> ! {
 fn serve_stream(
     mut stream: Stream<'_>,
     requests: &mpsc::Receiver<Incoming>,
-    output: &mut impl Write,
+    respond: &mut impl FnMut(Response) -> io::Result<()>,
     on_gpu: bool,
 ) -> io::Result<()> {
     while let Ok(Incoming { request, pcm }) = requests.recv() {
         let (response, done) = match request {
             Request::Feed => {
                 if inject_fault("feed", on_gpu) {
-                    write_message(output, &injected_backend_error(), None)?;
+                    respond(injected_backend_error())?;
                     continue;
                 }
                 match stream.feed(&pcm) {
@@ -216,7 +240,7 @@ fn serve_stream(
             }
             Request::Finalize { want_language } => {
                 if inject_fault("finalize", on_gpu) {
-                    write_message(output, &injected_backend_error(), None)?;
+                    respond(injected_backend_error())?;
                     break;
                 }
                 match stream.finalize() {
@@ -249,7 +273,7 @@ fn serve_stream(
                 false,
             ),
         };
-        write_message(output, &response, None)?;
+        respond(response)?;
         if done {
             break;
         }
@@ -361,7 +385,7 @@ fn load(
 /// file records that it fired). With `HANDY_WORKER_FAULT_GPU_ONLY=1` it fires
 /// only on a GPU (backend init and device listing count as GPU work unless
 /// the worker is CPU-only), so recovery on CPU can succeed.
-#[cfg(debug_assertions)]
+#[cfg(all(debug_assertions, not(feature = "in-process")))]
 fn inject_fault(stage: &str, on_gpu: bool) -> bool {
     let Ok(spec) = std::env::var("HANDY_WORKER_FAULT") else {
         return false;
@@ -407,15 +431,17 @@ fn inject_fault(stage: &str, on_gpu: bool) -> bool {
     }
 }
 
-#[cfg(not(debug_assertions))]
+#[cfg(any(not(debug_assertions), feature = "in-process"))]
 fn inject_fault(_stage: &str, _on_gpu: bool) -> bool {
     false
 }
 
 /// Logs go to stderr as `\x01LEVEL\ttarget\tmessage` lines; the parent
 /// re-logs them at the same level.
+#[cfg(not(feature = "in-process"))]
 struct StderrLogger;
 
+#[cfg(not(feature = "in-process"))]
 impl Log for StderrLogger {
     fn enabled(&self, metadata: &Metadata) -> bool {
         metadata.level() <= log::max_level()
@@ -443,6 +469,7 @@ impl Log for StderrLogger {
     }
 }
 
+#[cfg(not(feature = "in-process"))]
 fn init_logger() {
     static LOGGER: StderrLogger = StderrLogger;
     let level = std::env::var(LOG_LEVEL_ENV)
@@ -457,7 +484,7 @@ fn init_logger() {
 /// SIGUSR2 toggles transcription in the app (and WebKitGTK uses SIGUSR1).
 /// Aimed at Handy by name, e.g. the README's `pkill -USR2 -n handy`, one
 /// can reach this worker instead, and its default action would kill it.
-#[cfg(unix)]
+#[cfg(all(unix, not(feature = "in-process")))]
 fn ignore_app_signals() {
     // SAFETY: setting a signal's disposition to SIG_IGN has no preconditions.
     unsafe {
@@ -469,7 +496,7 @@ fn ignore_app_signals() {
 /// Started from /proc/self/exe, the kernel names this process "exe". Name it
 /// as Handy's, but not `handy`: `pkill`/`killall` match names case-sensitively,
 /// so `pkill -USR2 -n handy` keeps reaching the app, never this newer process.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", not(feature = "in-process")))]
 fn set_process_name() {
     // SAFETY: PR_SET_NAME copies a NUL-terminated name of up to 16 bytes.
     unsafe {
@@ -477,7 +504,7 @@ fn set_process_name() {
     }
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(feature = "in-process")))]
 fn take_stdout_for_protocol() -> io::Result<File> {
     use std::os::fd::FromRawFd;
     // SAFETY: plain fd duplication; the new fd is owned by the returned File.
@@ -493,7 +520,7 @@ fn take_stdout_for_protocol() -> io::Result<File> {
     }
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, not(feature = "in-process")))]
 fn take_stdout_for_protocol() -> io::Result<File> {
     use std::os::windows::io::FromRawHandle;
     // Native code writes through the CRT's fd 1, so redirect that one. The

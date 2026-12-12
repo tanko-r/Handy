@@ -1,9 +1,9 @@
 import {
-  catalog,
   modelMatchesLanguage,
   type CatalogModel,
   type MachineTier,
 } from "@handy-computer/models";
+import { catalog } from "./data";
 import {
   errorFor,
   geoMean,

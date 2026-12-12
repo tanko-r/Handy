@@ -207,6 +207,8 @@ enum Effect {
 /// Commands processed sequentially by the coordinator thread.
 enum Command {
     Input(InputEvent),
+    FinishAndFormat,
+    FormatSelection { foreground: usize },
     Cancel { recording_was_active: bool },
     ProcessingFinished,
 }
@@ -565,6 +567,17 @@ impl CoordinatorState {
             hotkey_string,
         }
     }
+
+    fn on_finish_and_format(&mut self) -> Option<String> {
+        let Stage::Recording(binding) = &self.stage else {
+            return None;
+        };
+        let binding = binding.clone();
+        self.pending_release = None;
+        self.hold = None;
+        self.stage = Stage::Processing;
+        Some(binding)
+    }
 }
 
 /// Serialises all transcription lifecycle events through a single thread
@@ -613,6 +626,18 @@ impl TranscriptionCoordinator {
 
                     let was_locked = state.is_recording_locked();
                     match cmd {
+                        Command::FinishAndFormat => {
+                            if let Some(binding) = state.on_finish_and_format() {
+                                crate::actions::finish_recording_with_formatting(&app, &binding);
+                                emit_recording_phase(&app, RecordingPhase::Stopped);
+                            }
+                        }
+                        Command::FormatSelection { foreground } => {
+                            if matches!(state.stage, Stage::Idle) {
+                                state.stage = Stage::Processing;
+                                crate::selected_text::start(&app, foreground);
+                            }
+                        }
                         Command::Input(input) => {
                             // Hold durations are measured edge-to-edge via the
                             // sender's stamp, so time spent blocked in a prior
@@ -725,6 +750,14 @@ impl TranscriptionCoordinator {
         }
     }
 
+    pub fn finish_and_format(&self) {
+        let _ = self.tx.send(Command::FinishAndFormat);
+    }
+
+    pub fn format_selection(&self, foreground: usize) {
+        let _ = self.tx.send(Command::FormatSelection { foreground });
+    }
+
     pub fn notify_processing_finished(&self) {
         if self.tx.send(Command::ProcessingFinished).is_err() {
             warn!("Transcription coordinator channel closed");
@@ -782,6 +815,31 @@ fn stop(app: &AppHandle, binding_id: &str, hotkey_string: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bubble_finish_uses_active_binding_and_cannot_start_a_recording() {
+        let mut state = CoordinatorState::new();
+        assert!(state.on_finish_and_format().is_none());
+        state.stage = Stage::Recording("transcribe".into());
+        assert_eq!(state.on_finish_and_format(), Some("transcribe".into()));
+        assert!(matches!(state.stage, Stage::Processing));
+        assert!(state.on_finish_and_format().is_none());
+        assert!(state.on_processing_finished().is_none());
+        assert!(matches!(state.stage, Stage::Idle));
+    }
+
+    #[test]
+    fn bubble_finish_discards_deferred_key_release() {
+        let mut state = CoordinatorState::new();
+        let start = Instant::now();
+        let _ = state.on_input(ptt_input(true), start);
+        let _ = state.on_input(ptt_input(false), start + ms(5));
+        assert!(state.pending_release.is_some());
+        assert!(state.on_finish_and_format().is_some());
+        assert!(state.pending_release.is_none());
+        assert!(state.on_grace_expired().is_none());
+        assert!(matches!(state.stage, Stage::Processing));
+    }
 
     #[test]
     fn push_to_talk_release_while_recording_defers_release() {

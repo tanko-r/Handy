@@ -7,7 +7,9 @@
 //! `null`, which only works with a self-describing format.
 
 use serde::{Deserialize, Serialize};
-use std::io::{self, Read, Write};
+#[cfg(any(test, not(feature = "in-process")))]
+use std::io::Write;
+use std::io::{self, Read};
 use std::path::PathBuf;
 use transcribe_cpp::{
     Backend, Capabilities, DeviceType, RunOptions, StreamOptions, StreamText, StreamUpdate,
@@ -186,6 +188,7 @@ pub fn encode_message<T: Serialize>(message: &T, pcm: Option<&[f32]>) -> io::Res
     Ok(frame)
 }
 
+#[cfg(any(test, not(feature = "in-process")))]
 pub fn write_message<T: Serialize>(
     w: &mut impl Write,
     message: &T,

@@ -632,6 +632,9 @@
         "title": "Genvejstast"
       },
       "api": {
+        "localFormatter": {
+          "description": "Runs offline using a GGUF model in Data/text-models, beside handy.exe. Copy a compatible model there, refresh the list, and select it. Keep Muesli model filenames unchanged: supported Qwen3.5 v12/v15 and LFM3 v15 models use their exact training prompt automatically, instead of the prompt below. Other models use your selected prompt. Ordinary dictation skips formatting."
+        },
         "title": "API",
         "provider": {
           "title": "Udbyder",
@@ -930,6 +933,8 @@
     "noOptionsFound": "Ingen muligheder fundet"
   },
   "errors": {
+    "selectionFormatFailedTitle": "Could Not Format Selection",
+    "selectionFormatFailed": "The selected text was left unchanged. Select editable text and keep the same selection while formatting.",
     "loadDirectory": "Fejl ved indlæsning af mappe: {{error}}",
     "micPermissionDeniedTitle": "Mikrofonadgang nægtet",
     "micPermissionDenied": {
@@ -980,6 +985,7 @@
     }
   },
   "overlay": {
+    "finishAndFormat": "Finish recording and format",
     "transcribing": "Transskriberer...",
     "processing": "Behandler...",
     "loadingModel": "Indlæser model..."

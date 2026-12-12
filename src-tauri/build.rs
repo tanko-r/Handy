@@ -1,8 +1,17 @@
 fn main() {
+    // Raw cargo builds do not automatically enable Tauri's production asset
+    // protocol. Refuse a release that would navigate to localhost:1420.
+    if std::env::var("PROFILE").as_deref() == Ok("release")
+        && std::env::var_os("CARGO_FEATURE_CUSTOM_PROTOCOL").is_none()
+    {
+        panic!("Release builds require --features custom-protocol to embed the frontend");
+    }
+
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     build_apple_intelligence_bridge();
 
     generate_tray_translations();
+    build_local_formatter();
 
     // Linux ships transcribe-cpp as a shared libtranscribe + loadable ggml
     // backend modules (the `dynamic-backends` posture in Cargo.toml). Bake an
@@ -36,7 +45,44 @@ fn main() {
     // Must run after transcribe staging because that helper recreates transcribe-libs/.
     stage_vc_runtime_dlls();
 
+    // The Windows resource map includes this directory even in a static CPU
+    // build, where no transcribe DLLs are staged and a local build may not set
+    // HANDY_VC_REDIST_DIRS. Tauri still needs the mapped directory to exist.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        let dir = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap())
+            .join("transcribe-libs");
+        std::fs::create_dir_all(dir).expect("create Windows runtime resource directory");
+    }
+
     tauri_build::build()
+}
+
+fn build_local_formatter() {
+    let source = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap())
+        .join("../tools/local-formatter");
+    println!("cargo:rerun-if-changed={}", source.display());
+    let vendor = source.join("../../vendor/llama.cpp");
+    for part in ["include", "src", "ggml", "CMakeLists.txt", "cmake"] {
+        println!("cargo:rerun-if-changed={}", vendor.join(part).display());
+    }
+    let target = std::env::var("CARGO_CFG_TARGET_OS").unwrap();
+    let built = cmake::Config::new(&source)
+        .profile("Release")
+        .build_target("handy_formatter")
+        .build();
+    let filename = if target == "windows" {
+        "handy_formatter.dll"
+    } else {
+        "libhandy_formatter.so"
+    };
+    let output = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap())
+        .join("resources/formatter");
+    std::fs::create_dir_all(&output).expect("create formatter resource directory");
+    let compiled = built.join("build/bin").join(filename);
+    let staged = output.join(filename);
+    if std::fs::read(&compiled).ok() != std::fs::read(&staged).ok() {
+        std::fs::copy(compiled, staged).expect("stage in-process local formatter library");
+    }
 }
 
 /// Link clang's compiler runtime, which provides `__isPlatformVersionAtLeast`.

@@ -1,1 +1,6 @@
 [build]
+
+# Portable baseline for modern Intel/AMD x64 laptops (Haswell/AVX2 or later).
+# Avoid -march=native, which can bake in the development machine's ISA.
+[env]
+TRANSCRIBE_CMAKE_ARGS = "-DGGML_NATIVE=OFF -DTRANSCRIBE_X86_CONSERVATIVE=ON -DGGML_SSE42=ON -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_F16C=ON -DGGML_FMA=ON -DGGML_BMI2=ON"

@@ -632,6 +632,9 @@
         "title": "快捷键"
       },
       "api": {
+        "localFormatter": {
+          "description": "Runs offline using a GGUF model in Data/text-models, beside handy.exe. Copy a compatible model there, refresh the list, and select it. Keep Muesli model filenames unchanged: supported Qwen3.5 v12/v15 and LFM3 v15 models use their exact training prompt automatically, instead of the prompt below. Other models use your selected prompt. Ordinary dictation skips formatting."
+        },
         "title": "API",
         "provider": {
           "title": "提供商",
@@ -930,6 +933,8 @@
     "noOptionsFound": "未找到选项"
   },
   "errors": {
+    "selectionFormatFailedTitle": "Could Not Format Selection",
+    "selectionFormatFailed": "The selected text was left unchanged. Select editable text and keep the same selection while formatting.",
     "loadDirectory": "加载目录时出错: {{error}}",
     "micPermissionDeniedTitle": "麦克风访问被拒绝",
     "micPermissionDenied": {
@@ -980,6 +985,7 @@
     }
   },
   "overlay": {
+    "finishAndFormat": "Finish recording and format",
     "transcribing": "正在转录...",
     "processing": "处理中...",
     "loadingModel": "正在加载模型..."

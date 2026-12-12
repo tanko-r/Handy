@@ -1,0 +1,69 @@
+HANDY 0.10.2 - LOCAL IN-PROCESS CPU BUILD
+
+Base: upstream tag v0.10.2, commit a822741f9c697b6f6a00c557e4817bf59ae70867.
+Pre-isolation parent reviewed: a94b403e0610049fafa54b0a4077db2945084dd8.
+This is a custom local build, not an official signed Handy release.
+
+After cloning this fork, initialize the pinned native engines before building:
+  git submodule update --init --recursive
+Generated formatter DLLs, model weights and build outputs are not checked in.
+The build script compiles and stages the formatter library automatically.
+See LOCAL-FORMATTER.md for text-model setup and current formatting behavior.
+
+The default in-process Cargo feature replaces transcription process transport
+with Rust channels and a joined worker thread. The model and native engine run
+inside the Handy application process; no --transcribe-worker process is launched.
+The existing request loop and model/stream implementations are reused. CPU
+backends share the app's existing once-only CPU initialization with VAD. The
+Windows x64 native engine is linked statically without Vulkan/plugin DLLs.
+The .cargo/config.toml targets Haswell/AVX2 or newer Intel/AMD x64 CPUs,
+not the build machine's native ISA. An older CPU needs a conservative rebuild.
+
+Cancellation marks queued/active work cancelled. An active native call finishes,
+its result is discarded, the request channel closes and the thread is joined
+before a replacement model can be created. No unsafe thread termination, native
+process exit handler, stdout redirection or replacement logging is used in this
+mode. There are no process-style deadlines; a native hang requires restarting
+Handy. A native crash can crash Handy. Unload joins the thread before deleting
+model files. Self-updates are disabled so an upstream release does not replace
+this variant. Normal Windows WebView2 browser processes can still exist.
+
+Build on Windows: install upstream Rust/Bun/CMake/MSVC prerequisites, then run
+BUILD-INPROCESS.ps1 on a development machine. Vulkan SDK is unnecessary for
+this x64 CPU variant. The output is an unsigned executable; organization policy
+may still require approval for it and for runtime components.
+
+Linux-to-Windows cross build used here:
+  bun install --frozen-lockfile
+  bun run build
+  cargo xwin build --manifest-path src-tauri/Cargo.toml \
+    --target x86_64-pc-windows-msvc --release --bin handy --features custom-protocol --locked -j 4
+Requires cargo-xwin, Windows Rust target and LLVM 19+ clang-cl/lld-link/llvm-rc.
+The portable ZIP is assembled from the binary, resources, official app-local
+Microsoft VC runtime DLLs, portable marker and launcher. No installer is run.
+
+Engine tests (use absolute test paths):
+  HANDY_TEST_MODEL=/path/model.gguf HANDY_TEST_WAV=/path/16khz-mono.wav \
+    cargo test --manifest-path tools/engine-smoke/Cargo.toml \
+    -- --include-ignored --nocapture --test-threads=1
+The harness compiles the real supervisor, shared engine loop and CPU init from
+src-tauri without loading Tauri. Tests exercise CPU device enumeration, failed
+load cleanup, cancellation before/during a call, batch inference, streaming
+(where supported), dropped-stream reset, unload/reload, and no child processes
+on Linux. Existing frame/protocol unit tests are also run.
+
+Cross-build compatibility: vendor/ferrous-opencc is version 0.2.3 with a
+build-only patch to skip unused C header generation during cross compilation.
+Its Rust conversion and dictionary-generation code are unchanged.
+
+Production frontend packaging: raw release builds MUST enable the
+custom-protocol feature (mapped to tauri/custom-protocol). Otherwise Tauri
+uses devUrl (localhost:1420) even with a --release Rust build. build.rs now
+rejects that mistake, and startup checks both embedded index pages and all
+referenced scripts/styles against the same context given to the UI builder.
+
+Nano v3 update: transcribe.cpp 0.6.0 is vendored under vendor/transcribe.cpp
+from upstream commit fcdf11ce393741db1bf7a84c9d3b6d74c6684866. Cargo path
+dependencies pin the build to those sources. Only Nano is added to the Handy
+catalog, with its official revision, hashes and benchmark metadata. Existing
+model entries and settings remain compatible. See the v3 package BUILD-INFO.txt.

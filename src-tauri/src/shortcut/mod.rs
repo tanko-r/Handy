@@ -311,7 +311,11 @@ pub fn resume_all_shortcuts(app: &AppHandle) {
         if id == "cancel" {
             continue;
         }
-        if id == "transcribe_with_post_process" && !settings.post_process_enabled {
+        if matches!(
+            id.as_str(),
+            "transcribe_with_post_process" | "format_selection"
+        ) && !settings.post_process_enabled
+        {
             continue;
         }
         if let Err(e) = register_shortcut(app, binding.clone()) {
@@ -507,7 +511,11 @@ fn register_all_shortcuts_for_implementation(
         }
 
         // Skip post-processing shortcut when the feature is disabled
-        if id == "transcribe_with_post_process" && !current_settings.post_process_enabled {
+        if matches!(
+            id.as_str(),
+            "transcribe_with_post_process" | "format_selection"
+        ) && !current_settings.post_process_enabled
+        {
             continue;
         }
 
@@ -1112,16 +1120,13 @@ pub fn change_post_process_enabled_setting(app: AppHandle, enabled: bool) -> Res
     settings.post_process_enabled = enabled;
     settings::write_settings(&app, settings.clone());
 
-    // Register or unregister the post-processing shortcut
-    if let Some(binding) = settings
-        .bindings
-        .get("transcribe_with_post_process")
-        .cloned()
-    {
-        if enabled {
-            let _ = register_shortcut(&app, binding);
-        } else {
-            let _ = unregister_shortcut(&app, binding);
+    for id in ["transcribe_with_post_process", "format_selection"] {
+        if let Some(binding) = settings.bindings.get(id).cloned() {
+            if enabled {
+                let _ = register_shortcut(&app, binding);
+            } else {
+                let _ = unregister_shortcut(&app, binding);
+            }
         }
     }
 
@@ -1240,6 +1245,10 @@ pub fn set_post_process_provider(app: AppHandle, provider_id: String) -> Result<
     let mut settings = settings::get_settings(&app);
     validate_provider_exists(&settings, &provider_id)?;
     settings.post_process_provider_id = provider_id;
+    if settings.post_process_provider_id == crate::local_formatter::PROVIDER_ID {
+        settings.post_process_selected_prompt_id =
+            Some(crate::local_formatter::PROMPT_ID.to_string());
+    }
     settings::write_settings(&app, settings);
     Ok(())
 }
@@ -1334,6 +1343,14 @@ pub async fn fetch_post_process_models(
         .iter()
         .find(|p| p.id == provider_id)
         .ok_or_else(|| format!("Provider '{}' not found", provider_id))?;
+
+    if provider.id == crate::local_formatter::PROVIDER_ID {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let root = exe
+            .parent()
+            .ok_or("Could not locate Handy's portable folder")?;
+        return crate::local_formatter::models::discover(&root.join("Data/text-models"));
+    }
 
     if provider.id == APPLE_INTELLIGENCE_PROVIDER_ID {
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]

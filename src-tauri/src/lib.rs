@@ -15,6 +15,7 @@ mod input;
 mod language_detection;
 mod languages;
 mod llm_client;
+mod local_formatter;
 mod managers;
 mod memory;
 mod notices;
@@ -24,6 +25,7 @@ pub mod portable;
 #[cfg(target_os = "linux")]
 mod primary_selection;
 mod secure_input;
+mod selected_text;
 mod settings;
 mod shortcut;
 mod signal_handle;
@@ -36,7 +38,6 @@ mod utils;
 pub mod webkit_renderer;
 
 pub use cli::CliArgs;
-#[cfg(debug_assertions)]
 use specta_typescript::{BigIntExportBehavior, Typescript};
 use tauri_specta::{collect_commands, collect_events, Builder};
 #[cfg(target_os = "linux")]
@@ -467,6 +468,63 @@ mod headless_guard_tests {
 fn run_headless_transcription(app: &AppHandle, args: &CliArgs) -> i32 {
     use std::time::Instant;
 
+    if args.format_selection {
+        match selected_text::run(app, selected_text::foreground()) {
+            Ok(()) => {
+                println!("{}", serde_json::json!({"selection_formatted": true}));
+                return 0;
+            }
+            Err(error) => {
+                eprintln!("error: {error}");
+                return 1;
+            }
+        }
+    }
+
+    if args.enable_local_formatter {
+        use tauri_plugin_store::StoreExt;
+        let mut settings = get_settings(app);
+        settings.post_process_enabled = true;
+        settings.post_process_provider_id = local_formatter::PROVIDER_ID.to_string();
+        settings.post_process_selected_prompt_id = Some(local_formatter::PROMPT_ID.to_string());
+        settings.post_process_models.insert(
+            local_formatter::PROVIDER_ID.to_string(),
+            local_formatter::MODEL.to_string(),
+        );
+        settings::write_settings(app, settings);
+        let saved = app
+            .store(crate::portable::store_path(settings::SETTINGS_STORE_PATH))
+            .map_err(|e| e.to_string())
+            .and_then(|s| s.save().map_err(|e| e.to_string()));
+        if let Err(error) = saved {
+            eprintln!("error: {error}");
+            return 1;
+        }
+        println!("Local formatting enabled on the separate post-processing shortcut. Normal dictation is unchanged.");
+        return 0;
+    }
+
+    if let Some(path) = &args.format_text {
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(error) => {
+                eprintln!("error: {error}");
+                return 2;
+            }
+        };
+        let start = Instant::now();
+        let output =
+            tauri::async_runtime::block_on(actions::process_transcription_output(app, &text, true));
+        println!(
+            "{}",
+            serde_json::json!({ "text": output.final_text,
+            "post_process_failed": output.post_process_failed,
+            "post_process_error": output.post_process_error,
+            "format_ms": start.elapsed().as_millis() as u64 })
+        );
+        return 0;
+    }
+
     // --list-devices: print registered compute devices (with indices) and exit.
     // Useful on multi-GPU machines to discover the index for --device-index.
     if args.list_devices {
@@ -622,6 +680,13 @@ fn run_headless_transcription(app: &AppHandle, args: &CliArgs) -> i32 {
         times_ms.push(t.elapsed().as_millis() as u64);
     }
     let best_ms = times_ms.iter().copied().min().unwrap_or(0);
+    let mut post_process_failed = false;
+    if args.post_process {
+        let processed =
+            tauri::async_runtime::block_on(actions::process_transcription_output(app, &text, true));
+        text = processed.final_text;
+        post_process_failed = processed.post_process_failed;
+    }
     let rtf = if best_ms > 0 {
         audio_secs / (best_ms as f64 / 1000.0)
     } else {
@@ -641,6 +706,7 @@ fn run_headless_transcription(app: &AppHandle, args: &CliArgs) -> i32 {
                 "best_ms": best_ms,
                 "rtf": rtf,
                 "text": text,
+                "post_process_failed": post_process_failed,
             })
         );
     } else {
@@ -661,6 +727,36 @@ fn run_headless_transcription(app: &AppHandle, args: &CliArgs) -> i32 {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run(cli_args: CliArgs) {
+    // Build one context for both verification and the actual application.
+    // Headless checks must also verify the frontend, not only inference.
+    let context = tauri::generate_context!();
+    if !tauri::is_dev() {
+        let references = regex::Regex::new(r#"(?:src|href)="(/assets/[^"\s]+)""#)
+            .expect("static frontend asset pattern");
+        for page in ["index.html", "src/overlay/index.html"] {
+            let html = context
+                .assets()
+                .get(&page.into())
+                .unwrap_or_else(|| panic!("Bundled frontend page missing: {page}"));
+            assert!(!html.is_empty(), "Bundled frontend page is empty: {page}");
+            for capture in references.captures_iter(&String::from_utf8_lossy(&html)) {
+                let asset = capture[1].trim_start_matches('/');
+                assert!(
+                    context.assets().get(&asset.into()).is_some(),
+                    "Bundled frontend asset missing: {asset}"
+                );
+            }
+        }
+        eprintln!(
+            "[bundle] Bundled production frontend verified ({} assets)",
+            context.assets().iter().count()
+        );
+    }
+    // This custom build must not silently replace itself with the upstream
+    // process-isolated release. Does not change the user's saved settings.
+    #[cfg(feature = "in-process")]
+    std::env::set_var("HANDY_DISABLE_UPDATER", "1");
+
     // Avoid ggml-metal residency-set teardown assertions when a native engine
     // outlives the Tauri shutdown sequence (#1902). This must happen before
     // transcribe-cpp initializes its Metal device. Advanced users can restore
@@ -758,6 +854,7 @@ pub fn run(cli_args: CliArgs) {
             trigger_update_check,
             show_main_window_command,
             commands::cancel_operation,
+            commands::finish_and_format_recording,
             commands::is_portable,
             commands::is_update_checks_locked,
             commands::get_app_dir_path,
@@ -832,20 +929,25 @@ pub fn run(cli_args: CliArgs) {
             notices::NoticesChanged,
         ]);
 
-    #[cfg(debug_assertions)] // <- Only export on non-release builds
-    specta_builder
-        .export(
-            Typescript::default().bigint(BigIntExportBehavior::Number),
-            "../src/bindings.ts",
-        )
-        .expect("Failed to export typescript bindings");
+    if cfg!(debug_assertions) || std::env::var_os("HANDY_EXPORT_BINDINGS").is_some() {
+        specta_builder
+            .export(
+                Typescript::default().bigint(BigIntExportBehavior::Number),
+                "../src/bindings.ts",
+            )
+            .expect("Failed to export typescript bindings");
+    }
 
     let invoke_handler = specta_builder.invoke_handler();
 
     // The headless path must run as its own instance (see the single-instance
     // note below), not forward to an already-running app.
-    let headless_mode =
-        cli_args.transcribe_file.is_some() || cli_args.list_devices || cli_args.list_models;
+    let headless_mode = cli_args.transcribe_file.is_some()
+        || cli_args.list_devices
+        || cli_args.list_models
+        || cli_args.format_selection
+        || cli_args.enable_local_formatter
+        || cli_args.format_text.is_some();
 
     #[allow(unused_mut)]
     let mut builder = tauri::Builder::default()
@@ -982,6 +1084,9 @@ pub fn run(cli_args: CliArgs) {
             // signal handlers, and autostart that initialize_core_logic sets up.
             if headless_mode {
                 let app_handle = app.handle().clone();
+                if cli_args.format_selection {
+                    app_handle.manage(input::EnigoState::new().map_err(std::io::Error::other)?);
+                }
                 let model_manager = Arc::new(
                     ModelManager::new(&app_handle).expect("Failed to initialize model manager"),
                 );
@@ -1183,7 +1288,7 @@ pub fn run(cli_args: CliArgs) {
             _ => {}
         })
         .invoke_handler(invoke_handler)
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building tauri application");
 
     // Must sit between build() and run(): see the doc comment.

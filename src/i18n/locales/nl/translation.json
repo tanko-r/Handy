@@ -673,6 +673,7 @@
       },
       "prompts": {
         "title": "Prompt",
+        "automaticRawDictation": "Onbewerkt dictee (automatisch)",
         "selectedPrompt": {
           "title": "Geselecteerde prompt",
           "description": "Selecteer een sjabloon voor het verfijnen van transcripties of maak een nieuwe aan. Gebruik ${output} in de prompttekst om naar de gemaakte transcriptie te verwijzen."

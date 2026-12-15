@@ -673,6 +673,7 @@
       },
       "prompts": {
         "title": "提示詞",
+        "automaticRawDictation": "原始聽寫（自動）",
         "selectedPrompt": {
           "title": "已選提示詞",
           "description": "選擇用於最佳化轉錄的範本或建立新範本。在提示詞文字中使用 ${output} 來引用轉錄結果"

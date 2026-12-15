@@ -673,6 +673,7 @@
       },
       "prompts": {
         "title": "Prompt",
+        "automaticRawDictation": "Obearbetad diktering (automatiskt)",
         "selectedPrompt": {
           "title": "Vald prompt",
           "description": "Välj en mall för att förfina transkriptioner eller skapa en ny. Använd ${output} inuti prompttexten för att referera till den fångade transkriptionen."

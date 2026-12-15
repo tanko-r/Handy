@@ -673,6 +673,7 @@
       },
       "prompts": {
         "title": "プロンプト",
+        "automaticRawDictation": "未編集の音声入力（自動）",
         "selectedPrompt": {
           "title": "選択したプロンプト",
           "description": "文字起こしを改善するテンプレートを選択するか、新しく作成します。プロンプトテキスト内で ${output} を使用して、キャプチャした文字起こしを参照します。"

@@ -673,6 +673,7 @@
       },
       "prompts": {
         "title": "Prompt",
+        "automaticRawDictation": "Ditado sem edição (automático)",
         "selectedPrompt": {
           "title": "Prompt Selecionado",
           "description": "Selecione um modelo para refinar transcrições ou crie um novo. Use ${output} dentro do texto do prompt para referenciar a transcrição capturada."

@@ -673,6 +673,7 @@
       },
       "prompts": {
         "title": "Prompt",
+        "automaticRawDictation": "Dikte mentah (otomatis)",
         "selectedPrompt": {
           "title": "Prompt Terpilih",
           "description": "Pilih templat untuk menyempurnakan transkripsi atau buat yang baru. Gunakan ${output} dalam teks prompt untuk merujuk ke hasil transkripsi."

@@ -673,6 +673,7 @@
       },
       "prompts": {
         "title": "Indicació",
+        "automaticRawDictation": "Dictat en brut (automàtic)",
         "selectedPrompt": {
           "title": "Indicació seleccionada",
           "description": "Seleccioneu una plantilla per millorar les transcripcions o creeu-ne una de nova. Utilitzeu ${output} dins del text de la indicació per fer referència a la transcripció enregistrada."

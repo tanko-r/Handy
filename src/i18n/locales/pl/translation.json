@@ -673,6 +673,7 @@
       },
       "prompts": {
         "title": "Prompt",
+        "automaticRawDictation": "Surowe dyktowanie (automatyczne)",
         "selectedPrompt": {
           "title": "Wybrany prompt",
           "description": "Wybierz szablon do ulepszania transkrypcji lub utwórz nowy. Użyj ${output} w treści, aby odwołać się do przechwyconej transkrypcji."

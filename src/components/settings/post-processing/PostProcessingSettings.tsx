@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { RefreshCcw } from "lucide-react";
 import { commands, type PostProcessApiFormat } from "@/bindings";
+import rawDictationModels from "@/lib/raw-dictation-models.txt?raw";
 
 import { Alert } from "../../ui/Alert";
 import {
@@ -21,6 +22,8 @@ import { ModelSelect } from "../PostProcessingSettingsApi/ModelSelect";
 import { usePostProcessProviderState } from "../PostProcessingSettingsApi/usePostProcessProviderState";
 import { ShortcutInput } from "../ShortcutInput";
 import { useSettings } from "../../../hooks/useSettings";
+
+const rawDictationModelIds = new Set(rawDictationModels.trim().split(/\r?\n/));
 
 const PostProcessingSettingsApiComponent: React.FC = () => {
   const { t } = useTranslation();
@@ -291,6 +294,31 @@ const PostProcessingSettingsPromptsComponent: React.FC = () => {
     !!selectedPrompt &&
     (draftName.trim() !== selectedPrompt.name ||
       draftText.trim() !== selectedPrompt.prompt.trim());
+
+  const customProvider = getSetting("post_process_providers")?.find(
+    (provider) => provider.id === "custom",
+  );
+  const customModel =
+    getSetting("post_process_models")?.custom?.trim().toLowerCase() ?? "";
+  const untagged = customModel.replace(/:latest$/, "");
+  const automaticRawDictation =
+    getSetting("post_process_provider_id") === "custom" &&
+    customProvider?.api_format === "openai" &&
+    (rawDictationModelIds.has(customModel) ||
+      (!untagged.includes(":") && rawDictationModelIds.has(untagged)));
+
+  if (automaticRawDictation) {
+    return (
+      <SettingContainer
+        title={t("settings.postProcessing.prompts.selectedPrompt.title")}
+        description={t("settings.postProcessing.prompts.automaticRawDictation")}
+        descriptionMode="inline"
+        layout="stacked"
+        grouped={true}
+        children={null}
+      />
+    );
+  }
 
   return (
     <SettingContainer

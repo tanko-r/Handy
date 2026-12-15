@@ -673,6 +673,7 @@
       },
       "prompts": {
         "title": "提示词",
+        "automaticRawDictation": "原始听写（自动）",
         "selectedPrompt": {
           "title": "已选提示词",
           "description": "选择用于优化转录的模板或创建新模板。在提示词文本中使用 ${output} 来引用捕获的转录。"

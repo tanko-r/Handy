@@ -7,6 +7,7 @@ pub enum Profile {
     Standard,
     MuesliQwen,
     MuesliLfm3,
+    Spokenly,
 }
 impl Profile {
     pub fn for_model(filename: &str) -> Self {
@@ -17,16 +18,24 @@ impl Profile {
             Self::MuesliQwen
         } else if name.starts_with("lfm3-1.7b-muesli-") && name.contains("-v15-") {
             Self::MuesliLfm3
+        } else if name.starts_with("cleanup-1-") && name.ends_with(".gguf") {
+            Self::Spokenly
         } else {
             Self::Standard
         }
     }
     pub fn prompt(self, transcript: &str) -> Option<String> {
+        // Spokenly's cleanup-1 GGUF was trained for a plain text prompt with
+        // no chat wrapper (see its README): exactly "text: <transcript>\nout:".
+        if self == Self::Spokenly {
+            return Some(format!("text: {transcript}\nout:"));
+        }
         let body = format!("{MUESLI_INSTRUCTION}\n\n{transcript}");
         match self {
             Self::Standard => None,
             Self::MuesliQwen => Some(format!("<|im_start|>user\n{body}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n")),
             Self::MuesliLfm3 => Some(format!("<|startoftext|><|im_start|>user\n{body}<|im_end|>\n<|im_start|>assistant\n<think></think>")),
+            Self::Spokenly => unreachable!(),
         }
     }
 }
@@ -55,6 +64,19 @@ mod tests {
                 assert!(prompt.ends_with("<think>\n\n</think>\n\n"));
             }
         }
+        // Spokenly cleanup-1 uses the publisher's plain-text format.
+        assert_eq!(
+            Profile::for_model("cleanup-1-q8_0.gguf"),
+            Profile::Spokenly
+        );
+        assert_eq!(
+            Profile::for_model("cleanup-1-q4_0.gguf"),
+            Profile::Spokenly
+        );
+        assert_eq!(
+            Profile::Spokenly.prompt("um hi there"),
+            Some("text: um hi there\nout:".to_string())
+        );
         assert_eq!(
             Profile::for_model("qwen3-0.6b-cleanup-q8_0.gguf"),
             Profile::Standard

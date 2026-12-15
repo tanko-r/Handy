@@ -1,5 +1,6 @@
 #include "llama.h"
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
@@ -7,6 +8,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #ifdef _WIN32
@@ -21,6 +23,7 @@ struct Engine {
     llama_model *model = nullptr;
     llama_context *context = nullptr;
     const llama_vocab *vocab = nullptr;
+    bool spokenly_cleanup = false;
     Clock::time_point deadline;
     ~Engine() {
         if (context) llama_free(context);
@@ -38,6 +41,20 @@ bool expired(void *data) {
     return Clock::now() >= static_cast<Engine *>(data)->deadline;
 }
 void quiet_log(ggml_log_level, const char *, void *) {}
+
+bool is_spokenly_cleanup(std::string_view path) {
+    constexpr std::string_view prefix = "cleanup-1-";
+    constexpr std::string_view extension = ".gguf";
+    const auto separator = path.find_last_of("/\\");
+    if (separator != std::string_view::npos) path.remove_prefix(separator + 1);
+    std::string name(path);
+    std::transform(name.begin(), name.end(), name.begin(),
+        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    const std::string_view filename(name);
+    return filename.size() >= prefix.size() + extension.size() &&
+        filename.substr(0, prefix.size()) == prefix &&
+        filename.substr(filename.size() - extension.size()) == extension;
+}
 }
 
 HANDY_API uint32_t handy_formatter_abi() { return 2; }
@@ -54,6 +71,7 @@ HANDY_API void *handy_formatter_create(const char *path, char *error, size_t cap
         mp.n_gpu_layers = 0;
         engine->model = llama_model_load_from_file(path, mp);
         if (!engine->model) throw std::runtime_error("Could not load the local formatter model");
+        engine->spokenly_cleanup = is_spokenly_cleanup(path);
         engine->vocab = llama_model_get_vocab(engine->model);
         auto cp = llama_context_default_params();
         cp.n_ctx = 4096;
@@ -139,7 +157,15 @@ HANDY_API int32_t handy_formatter_run(void *handle, const char *instruction,
                                     char *output, size_t capacity,
                                     char *error, size_t error_capacity) {
     try {
-        if (!instruction || !transcript) throw std::runtime_error("Invalid local formatter arguments");
+        if (!handle || !instruction || !transcript)
+            throw std::runtime_error("Invalid local formatter arguments");
+        // v7 sends this model through the generic entry point. The weights
+        // expect the publisher's plain-text format with no chat wrapper.
+        if (static_cast<Engine *>(handle)->spokenly_cleanup) {
+            const std::string prompt = std::string("text: ") + transcript + "\nout:";
+            return handy_formatter_run_prompt(handle, prompt.c_str(), timeout_ms,
+                output, capacity, error, error_capacity);
+        }
         // Qwen3's non-thinking generation prefix; no reasoning tokens are requested.
         const std::string prompt =
             std::string("<|im_start|>system\n") + instruction +

@@ -673,6 +673,7 @@
       },
       "prompts": {
         "title": "Prompt",
+        "automaticRawDictation": "Nyers diktálás (automatikus)",
         "selectedPrompt": {
           "title": "Kiválasztott prompt",
           "description": "Válassz sablont az átiratok finomításához, vagy hozz létre újat. A prompt szövegében a ${output} használatával hivatkozhatsz a rögzített átiratra."

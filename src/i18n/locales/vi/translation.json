@@ -673,6 +673,7 @@
       },
       "prompts": {
         "title": "Câu lệnh",
+        "automaticRawDictation": "Bản đọc chưa chỉnh sửa (tự động)",
         "selectedPrompt": {
           "title": "Prompt đã chọn",
           "description": "Chọn một mẫu để tinh chỉnh bản ghi hoặc tạo mới. Sử dụng ${output} trong văn bản prompt để tham chiếu bản ghi đã chụp."

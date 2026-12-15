@@ -1,0 +1,2 @@
+handy-muesli-qwen:0.8b (faster, dumber)
+handy-muesli-lfm3:1.7b (slower, smarter)

@@ -121,6 +121,23 @@ pub struct PostProcessProvider {
     pub api_format: PostProcessApiFormat,
 }
 
+impl PostProcessProvider {
+    /// These Ollama models supply their own instruction in the server template.
+    pub(crate) fn uses_raw_dictation(&self, model: &str) -> bool {
+        if self.id != "custom" || self.api_format != PostProcessApiFormat::OpenAi {
+            return false;
+        }
+
+        let model = model.trim().to_ascii_lowercase();
+        let untagged = model
+            .strip_suffix(":latest")
+            .filter(|name| !name.contains(':'));
+        include_str!("../../src/lib/raw-dictation-models.txt")
+            .lines()
+            .any(|id| model == id || untagged == Some(id))
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Type)]
 #[serde(rename_all = "lowercase")]
 pub enum OverlayPosition {

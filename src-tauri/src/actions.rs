@@ -154,6 +154,7 @@ impl ShortcutAction for FormatSelectionAction {
 
 /// Field name for structured output JSON schema
 const TRANSCRIPTION_FIELD: &str = "transcription";
+const RAW_DICTATION_PROMPT: &str = "${output}";
 
 /// Strip invisible Unicode characters that some LLMs may insert
 fn strip_invisible_chars(s: &str) -> String {
@@ -303,38 +304,33 @@ async fn post_process_transcription(
             .await;
     }
 
-    let selected_prompt_id = match &settings.post_process_selected_prompt_id {
-        Some(id) => id.clone(),
-        None => {
+    let raw_dictation = provider.uses_raw_dictation(&model);
+    let prompt = if raw_dictation {
+        RAW_DICTATION_PROMPT
+    } else {
+        let Some(selected_prompt_id) = settings.post_process_selected_prompt_id.as_deref() else {
             debug!("Post-processing skipped because no prompt is selected");
             return PostProcessOutcome::Failed;
-        }
-    };
-
-    let prompt = match settings
-        .post_process_prompts
-        .iter()
-        .find(|prompt| prompt.id == selected_prompt_id)
-    {
-        Some(prompt) => prompt.prompt.clone(),
-        None => {
-            debug!(
-                "Post-processing skipped because prompt '{}' was not found",
-                selected_prompt_id
-            );
+        };
+        let Some(prompt) = settings
+            .post_process_prompts
+            .iter()
+            .find(|prompt| prompt.id == selected_prompt_id)
+        else {
+            debug!("Post-processing skipped because prompt '{selected_prompt_id}' was not found");
+            return PostProcessOutcome::Failed;
+        };
+        if prompt.prompt.trim().is_empty() {
+            debug!("Post-processing skipped because the selected prompt is empty");
             return PostProcessOutcome::Failed;
         }
+        &prompt.prompt
     };
-
-    if prompt.trim().is_empty() {
-        debug!("Post-processing skipped because the selected prompt is empty");
-        return PostProcessOutcome::Failed;
-    }
 
     if provider.id == crate::local_formatter::PROVIDER_ID {
         return local_post_process(
             model,
-            build_system_prompt(&prompt),
+            build_system_prompt(prompt),
             transcription,
             &settings.custom_words,
         )
@@ -357,10 +353,10 @@ async fn post_process_transcription(
     // field the endpoint understands and retries without it if rejected.
     let disable_reasoning = matches!(provider.id.as_str(), "custom" | "openrouter");
 
-    if provider.supports_structured_output {
+    if provider.supports_structured_output && !raw_dictation {
         debug!("Using structured outputs for provider '{}'", provider.id);
 
-        let system_prompt = build_system_prompt(&prompt);
+        let system_prompt = build_system_prompt(prompt);
         let user_content = transcription.to_string();
 
         // Handle Apple Intelligence separately since it uses native Swift APIs
@@ -570,7 +566,18 @@ pub(crate) async fn process_transcription_output(
                 post_processed_text = Some(processed_text.clone());
                 final_text = processed_text;
 
-                if let Some(prompt_id) = &settings.post_process_selected_prompt_id {
+                let raw_dictation =
+                    settings
+                        .active_post_process_provider()
+                        .is_some_and(|provider| {
+                            settings
+                                .post_process_models
+                                .get(&provider.id)
+                                .is_some_and(|model| provider.uses_raw_dictation(model))
+                        });
+                if raw_dictation {
+                    post_process_prompt = Some(RAW_DICTATION_PROMPT.to_owned());
+                } else if let Some(prompt_id) = &settings.post_process_selected_prompt_id {
                     if let Some(prompt) = settings
                         .post_process_prompts
                         .iter()

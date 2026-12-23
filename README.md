@@ -1,5 +1,22 @@
 # Handy
 
+## Windows x64 quick start for this fork
+
+Extract `Handy-Windows-x64.zip`, open `download` and run `START-HANDY.cmd`. Keep the adjacent `Handy_Source` folder intact. It contains the app, default settings, Cohere speech model and Qwen Muesli cleanup model. See the [quick start](release/download/README.txt).
+
+To rebuild the portable ZIP, download these three assets from the [v7 release](https://github.com/tanko-r/Handy/releases/tag/v7-muesli-cleanup-2026.12.15) and run with Python 3.9 or newer.
+
+```sh
+python3 release/package.py \
+  Handy-v7-Muesli-Local-Models-Windows-x64.zip \
+  Handy-v7-Cohere-Transcribe-2-Nano-Q8_0.gguf \
+  Handy-v7-Qwen-Muesli-0.8B-Q8_0.gguf
+```
+
+The script checks the three SHA-256 hashes and writes `release/Handy-Windows-x64.zip`.
+
+## About Handy
+
 [![Discord](https://img.shields.io/badge/Discord-%235865F2.svg?style=for-the-badge&logo=discord&logoColor=white)](https://discord.com/invite/WVBeWsNXK4)
 
 **A free, open source, and extensible speech-to-text application that works completely offline.**

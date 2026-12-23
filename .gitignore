@@ -55,4 +55,6 @@ __pycache__/
 /src-tauri/resources/formatter/*.dll
 /src-tauri/resources/formatter/*.so
 /src-tauri/resources/formatter/*.dylib
-/release/Handy-Windows-x64.zip
+/release/Handy-*.zip
+/release/Handy-*.tmp
+/release/SHA256SUMS.txt

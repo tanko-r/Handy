@@ -2,9 +2,18 @@
 
 ## Windows x64 quick start for this fork
 
-Extract `Handy-Windows-x64.zip`, open `download` and run `START-HANDY.cmd`. Keep the adjacent `Handy_Source` folder intact. It contains the app, default settings, Cohere speech model and Qwen Muesli cleanup model. See the [quick start](release/download/README.txt).
+Choose a Windows ZIP from the [latest release](https://github.com/tanko-r/Handy/releases/latest).
 
-To rebuild the portable ZIP, download these three assets from the [v7 release](https://github.com/tanko-r/Handy/releases/tag/v7-muesli-cleanup-2026.12.15) and run with Python 3.9 or newer.
+- **With-Models** includes Cohere speech recognition and Qwen Muesli text cleanup for offline use.
+- **No-Models** saves bandwidth when upgrading. It includes the built-in voice detector. Supply the speech and cleanup models from an older installation or individual GGUF files.
+
+Extract to a new folder. Keep `Handy_Source` next to `START-HANDY.cmd`. Quit your old copy from the tray, run the new launcher and press **U** to copy settings, history, recordings and missing models from the old folder. Press **M** for models only or **S** to use the extracted files as they are. Keep the old folder until you verify the upgrade. For later additions, quit Handy and drag a model folder or a single GGUF onto the launcher. See the [upgrade guide](release/download/README.txt) for manual steps and filenames.
+
+### Packaging Windows releases
+
+Use the same semantic version in package.json, src-tauri/tauri.conf.json and the handy package in Cargo.toml and Cargo.lock. Build the Windows x64 executable in release mode with the custom protocol enabled. The packaging script reads `src-tauri/target/x86_64-pc-windows-msvc/release/handy.exe` and checks its version.
+
+Download the following three assets from the [v7 release](https://github.com/tanko-r/Handy/releases/tag/v7-muesli-cleanup-2026.12.15). The pinned archive supplies runtime DLLs, resources, default settings and licenses. Run with Python 3.9 or newer.
 
 ```sh
 python3 release/package.py \
@@ -13,7 +22,7 @@ python3 release/package.py \
   Handy-v7-Qwen-Muesli-0.8B-Q8_0.gguf
 ```
 
-The script checks the three SHA-256 hashes and writes `release/Handy-Windows-x64.zip`.
+The script verifies input checksums and writes both versioned ZIPs and `SHA256SUMS.txt` under `release/`. Run `pwsh -NoProfile -File release/test-import.ps1 release/Handy-0.1.7-Windows-x64-No-Models.zip` with the newly built filename to test imports against temporary data.
 
 ## About Handy
 

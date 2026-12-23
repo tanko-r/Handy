@@ -1,4 +1,4 @@
-HANDY 0.10.2 - LOCAL IN-PROCESS CPU BUILD
+HANDY 0.1.7 - LOCAL IN-PROCESS CPU BUILD
 
 Base: upstream tag v0.10.2, commit a822741f9c697b6f6a00c557e4817bf59ae70867.
 Pre-isolation parent reviewed: a94b403e0610049fafa54b0a4077db2945084dd8.

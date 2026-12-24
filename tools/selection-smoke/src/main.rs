@@ -1,5 +1,10 @@
 #[path = "../../../src-tauri/src/selected_text/native.rs"]
-mod native;
+pub mod native;
+mod selected_text {
+    pub use crate::native;
+}
+#[path = "../../../src-tauri/src/foreground_context.rs"]
+mod foreground_context;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -76,6 +81,28 @@ fn run(exe: &Path, log: &Path, change: impl FnOnce(), should_change: bool) -> bo
     }
 }
 
+// Run UI Automation on its own apartment while pumping the fixture window.
+fn read_hints(before_stop: impl FnOnce()) -> Option<Vec<String>> {
+    let capture = foreground_context::capture(true, || {})?;
+    let deadline = Instant::now() + Duration::from_millis(300);
+    while Instant::now() < deadline {
+        pump();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    before_stop();
+    let rx = capture.stop()?;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline {
+        pump();
+        match rx.try_recv() {
+            Ok(hints) => return Some(hints),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
+            Err(_) => std::thread::sleep(Duration::from_millis(2)),
+        }
+    }
+    None
+}
+
 fn main() {
     let executable =
         std::path::PathBuf::from(std::env::args().nth(1).expect("path to staged handy.exe"));
@@ -131,6 +158,44 @@ fn main() {
         pump();
         assert_eq!(native::foreground(), window.0 as usize);
         native::wait_for_modifiers().unwrap();
+        if std::env::args().nth(2).as_deref() == Some("--context") {
+            let clipboard = GetClipboardSequenceNumber();
+            set_text(edit, "ask Meredith about Acme Holdings");
+            select(edit, 12, 12);
+            let hints =
+                read_hints(|| {}).expect("This EDIT control did not expose an editable caret");
+            assert_eq!(
+                foreground_context::correct("Meredyth", &hints, &[]),
+                "Meredith"
+            );
+            assert!(hints.iter().any(|s| s == "Acme Holdings"));
+            assert!(read_hints(|| {
+                let _ = SetFocus(Some(other));
+            })
+            .is_none());
+            let _ = SetFocus(Some(edit));
+            set_text(
+                edit,
+                &format!("ask Meredith {} ask Tallulah", "a ".repeat(150)),
+            );
+            select(edit, 12, 12);
+            assert_eq!(read_hints(|| {}).unwrap(), ["Meredith"]);
+            println!("PASS: changed field discarded and 250-character limit respected");
+            select(edit, 4, 12);
+            assert!(read_hints(|| {}).is_none());
+            select(edit, 12, 12);
+            let style = GetWindowLongPtrW(edit, GWL_STYLE);
+            for flag in [0x800, 0x20] {
+                SetWindowLongPtrW(edit, GWL_STYLE, style | flag);
+                assert!(read_hints(|| {}).is_none());
+            }
+            SetWindowLongPtrW(edit, GWL_STYLE, style);
+            assert_eq!(GetClipboardSequenceNumber(), clipboard);
+            println!("PASS: read-only and password controls skipped");
+            println!("PASS: caret context on both sides, selection skipped, clipboard unchanged");
+            let _ = DestroyWindow(window);
+            return;
+        }
         set_text(
             edit,
             "BEFORE|I will review the document tomorrow and get back to you|AFTER",

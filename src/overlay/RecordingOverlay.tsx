@@ -50,6 +50,7 @@ const RecordingOverlay: React.FC = () => {
   // `Stream::play()` returning does not mean hardware callbacks are flowing.
   // Stay visually in an arming state until the backend processes the first
   // actual microphone sample chunk.
+  const [hasContext, setHasContext] = useState(false);
   const [captureReady, setCaptureReady] = useState(false);
   const [formatEnabled, setFormatEnabled] = useState(false);
   const [formatRequested, setFormatRequested] = useState(false);
@@ -109,6 +110,7 @@ const RecordingOverlay: React.FC = () => {
         // recording-ready while the awaits below are in flight; resetting after
         // them would overwrite that event and leave the overlay stuck arming.
         if (overlayState === "recording" || overlayState === "streaming") {
+          setHasContext(false);
           setFormatRequested(false);
           setCaptureReady(false);
           smoothedLevelsRef.current = Array(16).fill(0);
@@ -153,6 +155,9 @@ const RecordingOverlay: React.FC = () => {
         }, OVERLAY_FADE_MS);
       });
 
+      const unlistenContext = await listen("context-ready", () =>
+        setHasContext(true),
+      );
       const unlistenReady = await listen("recording-ready", () => {
         setElapsed(0);
         setCaptureReady(true);
@@ -211,6 +216,7 @@ const RecordingOverlay: React.FC = () => {
         unlistenNotice();
         unlistenShow();
         unlistenHide();
+        unlistenContext();
         unlistenReady();
         unlistenLevel();
         unlistenStream();
@@ -346,7 +352,9 @@ const RecordingOverlay: React.FC = () => {
   const listeningRow = (showTimer: boolean, showCancel: boolean) => (
     <div className="sbase">
       <div className="sbase-l">
-        <span className={`sdot ${captureReady ? "ready" : "arming"}`} />
+        <span
+          className={`sdot ${captureReady ? "ready" : "arming"} ${hasContext ? "context" : ""}`}
+        />
       </div>
       {waveform}
       <div className="sbase-r">
@@ -362,7 +370,17 @@ const RecordingOverlay: React.FC = () => {
   const workingRow = (label: string, showCancel: boolean) => (
     <div className="sbase">
       <div className="sbase-l">
-        <span className="sspinner" />
+        {state === "processing" ||
+        (state === "streaming" && workKind === "polishing") ? (
+          <svg className="format-mark" viewBox="0 0 20 20" aria-hidden="true">
+            <path
+              fill="currentColor"
+              d="M8 3 Q9 10 16 11 Q9 12 8 19 Q7 12 0 11 Q7 10 8 3 M16 0 Q16.5 3.5 20 4 Q16.5 4.5 16 8 Q15.5 4.5 12 4 Q15.5 3.5 16 0"
+            />
+          </svg>
+        ) : (
+          <span className="sspinner" />
+        )}
       </div>
       <span className="swork-label">{label}</span>
       <div className="sbase-r">{showCancel && cancelBtn}</div>

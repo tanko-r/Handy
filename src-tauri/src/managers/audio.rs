@@ -236,10 +236,13 @@ const WHISPER_SAMPLE_RATE: usize = 16000;
 
 /* ──────────────────────────────────────────────────────────────── */
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum RecordingState {
     Idle,
-    Recording { binding_id: String },
+    Recording {
+        binding_id: String,
+        context: Option<crate::foreground_context::Capture>,
+    },
     Stopping,
 }
 
@@ -1038,6 +1041,7 @@ impl AudioRecordingManager {
         &self,
         binding_id: &str,
         vad_policy: VadPolicy,
+        context: Option<crate::foreground_context::Capture>,
     ) -> Result<RecordingReadiness, anyhow::Error> {
         let mut state = self.state.lock().unwrap();
         if !matches!(*state, RecordingState::Idle) {
@@ -1083,6 +1087,7 @@ impl AudioRecordingManager {
                         &mut state,
                         RecordingState::Recording {
                             binding_id: binding_id.to_string(),
+                            context,
                         },
                     );
                     debug!("Recording requested for binding {binding_id}");
@@ -1241,14 +1246,20 @@ impl AudioRecordingManager {
         self.cancel_generation.load(Ordering::Acquire) != generation
     }
 
-    pub fn stop_recording(&self, binding_id: &str, cancel_generation: u64) -> Option<Vec<f32>> {
+    pub fn stop_recording(
+        &self,
+        binding_id: &str,
+        cancel_generation: u64,
+    ) -> Option<(Vec<f32>, Vec<String>)> {
         self.invalidate_recording_readiness();
         let mut state = self.state.lock().unwrap();
 
         match *state {
             RecordingState::Recording {
                 binding_id: ref active,
+                ref mut context,
             } if active == binding_id => {
+                let context = context.take().and_then(|capture| capture.stop());
                 self.set_state(&mut state, RecordingState::Stopping);
                 drop(state);
 
@@ -1300,15 +1311,31 @@ impl AudioRecordingManager {
                     return None;
                 }
 
+                use tauri::Emitter;
+                let (status, hints) = match context {
+                    _ if !settings.foreground_context || settings.translate_to_english => {
+                        ("disabled", Vec::new())
+                    }
+                    None => ("unavailable", Vec::new()),
+                    Some(rx) => match rx.recv_timeout(Duration::from_millis(80)) {
+                        Ok(words) => ("captured", words),
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => ("timeout", Vec::new()),
+                        Err(_) => ("discarded", Vec::new()),
+                    },
+                };
+                let _ = self
+                    .app_handle
+                    .emit_to("main", "context-result", (status, &hints));
+
                 // Pad if very short
                 let s_len = samples.len();
                 // debug!("Got {} samples", s_len);
                 if s_len < WHISPER_SAMPLE_RATE && s_len > 0 {
                     let mut padded = samples;
                     padded.resize(WHISPER_SAMPLE_RATE * 5 / 4, 0.0);
-                    Some(padded)
+                    Some((padded, hints))
                 } else {
-                    Some(samples)
+                    Some((samples, hints))
                 }
             }
             _ => None,

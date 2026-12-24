@@ -4,10 +4,26 @@
 
 Choose a Windows ZIP from the [latest release](https://github.com/tanko-r/Handy/releases/latest).
 
-- **With-Models** includes Cohere speech recognition and Qwen Muesli text cleanup for offline use.
-- **No-Models** saves bandwidth when upgrading. It includes the built-in voice detector. Supply the speech and cleanup models from an older installation or individual GGUF files.
+- **Full** includes Cohere Nano speech recognition and Qwen Muesli text cleanup for offline use. Extract the ZIP to a new writable location outside Downloads. Open `download/START.cmd` and press **S** to start, **U** to import your previous installation or **M** for models only. Keep `Handy_Source` next to the launcher. See the [upgrade guide](release/download/README.txt).
+- **Update** upgrades a compatible portable Handy installation in place. Extract the ZIP to a separate folder in Downloads and run `START.cmd`. Choose **Y** to update the program or **M** to recover missing speech models. You can run it again for the other operation. See the [update guide](release/patch/README.txt).
 
-Extract to a new folder. Keep `Handy_Source` next to `START-HANDY.cmd`. Quit your old copy from the tray, run the new launcher and press **U** to copy settings, history, recordings and missing models from the old folder. Press **M** for models only or **S** to use the extracted files as they are. Keep the old folder until you verify the upgrade. For later additions, quit Handy and drag a model folder or a single GGUF onto the launcher. See the [upgrade guide](release/download/README.txt) for manual steps and filenames.
+### Foreground Context on Windows
+
+Turn on **Advanced → Transcription → Foreground Context** to use nearby names and phrases for one dictation. The option starts off. Place the cursor in an editable field with no selection. At recording start, Handy asks the focused Windows control for up to 1,000 characters before the cursor and 250 after it. It skips fields marked as passwords, unsupported controls and translation mode. If the focused field changes before you stop, Handy discards the hints.
+
+Up to 15 hints supplement Custom Words for batch models that accept vocabulary. For Cohere Nano and live transcription, Handy checks spelling after recognition and before optional formatting. Handy discards the field text after extracting the hints. Corrected words become part of the normal transcript, including history and any configured external post-processing.
+
+Click **Preview context hints** and leave Advanced open. In another app, type “Ask Meredith about Acme Holdings.” Put the caret at the end and start dictation. A ring around the recording dot means Handy found hints. Stop in the same field and return to Advanced to see the final list or a reason capture failed. Closing the preview clears the list. The preview keeps only the latest recording in memory. It shows whether hints went into the speech model or changed spelling after recognition. With Foreground Context enabled, nonstreaming models wait until stop to decode, so the first chunk receives confirmed vocabulary. This can increase the wait after a long dictation.
+
+With post-processing enabled, start normal dictation and press **Transcribe with Post-Processing** (Windows default Ctrl+Shift+Space) to finish and format the recording. A sparkle appears during formatting.
+
+### Portable updates
+
+Extract the patch ZIP into its own folder in Downloads and run START.cmd. It offers the running portable copy first. If none is running, or you choose **S**, it searches accessible folders under %USERPROFILE%, skipping Downloads and linked directories. Choose a number if several copies appear. You can also paste the full path to Data, Handy_Source, the enclosing Handy folder or handy.exe, or drag the Data folder onto START.cmd.
+
+Check the displayed target and Data paths, press **Y**, then quit Handy from the tray if prompted. The launcher waits for Handy to exit, replaces only the selected handy.exe, verifies the installed file, and opens the recognized START.cmd or START-HANDY.cmd in the installation folder. If launch is cancelled or the launcher is unfamiliar, use your usual shortcut. The update is already installed. Each replacement saves and verifies a timestamped `handy-before-*.exe.bak` in the target folder. An identical build simply launches. Run START.cmd again and press **R** to restore the latest backup. Restoring also backs up the current executable. Settings, history and models remain in Data and are outside the executable backup.
+
+If previously downloaded speech models are missing, choose **M**. The launcher checks other Handy Data folders, including extracted copies in Downloads. It lists missing GGUF and BIN speech files, including GGUF snapshots in the portable Hugging Face cache. Choose the files to copy or press **P** to point to a previous Data folder. Recovery keeps the source files and never replaces files at existing paths.
 
 ### Packaging Windows releases
 
@@ -22,7 +38,12 @@ python3 release/package.py \
   Handy-v7-Qwen-Muesli-0.8B-Q8_0.gguf
 ```
 
-The script verifies input checksums and writes both versioned ZIPs and `SHA256SUMS.txt` under `release/`. Run `pwsh -NoProfile -File release/test-import.ps1 release/Handy-0.1.7-Windows-x64-No-Models.zip` with the newly built filename to test imports against temporary data.
+The script verifies input checksums and writes both versioned ZIPs and `SHA256SUMS.txt` under `release/`. Test both archives against temporary data using the release filenames.
+
+```sh
+pwsh -NoProfile -File release/test-import.ps1 release/Handy-0.1.8-Windows-x64-Full.zip
+pwsh -NoProfile -File release/test-update.ps1 release/Handy-0.1.8-Windows-x64-Update.zip
+```
 
 ## About Handy
 

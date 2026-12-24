@@ -222,6 +222,19 @@ impl ClassicSelection {
             Ok(result)
         }
     }
+    fn endpoints(focus: HWND) -> Result<(u32, u32), String> {
+        let mut start = 0u32;
+        let mut end = 0u32;
+        // EM_GETSEL is a standard system-marshalled Edit message (below WM_USER).
+        Self::message(
+            focus,
+            0x00B0,
+            WPARAM((&mut start as *mut u32) as usize),
+            LPARAM((&mut end as *mut u32) as isize),
+        )?;
+        Ok((start, end))
+    }
+
     fn capture(expected: usize) -> Result<Option<Self>, String> {
         if foreground() != expected {
             return Err("The active window changed".into());
@@ -241,15 +254,7 @@ impl ClassicSelection {
         if length > 32768 {
             return Ok(None);
         }
-        let mut start = 0u32;
-        let mut end = 0u32;
-        // EM_GETSEL is a standard system-marshalled Edit message (below WM_USER).
-        Self::message(
-            focus,
-            0x00B0,
-            WPARAM((&mut start as *mut u32) as usize),
-            LPARAM((&mut end as *mut u32) as isize),
-        )?;
+        let (start, end) = Self::endpoints(focus)?;
         if start == end {
             return Err("Select some text before pressing the formatting shortcut".into());
         }
@@ -316,5 +321,124 @@ impl Selection {
             Source::Classic(s) => s.verify(),
             Source::Accessible(s) => s.verify(),
         }
+    }
+}
+
+fn verify_edit(focus: HWND, expected: usize) -> Option<()> {
+    let style = unsafe { GetWindowLongPtrW(focus, GWL_STYLE) };
+    if style == 0 || style & (0x20 | 0x800) != 0 {
+        return None;
+    }
+    // EM_GETPASSWORDCHAR also covers a mask set independently of ES_PASSWORD.
+    let mask = ClassicSelection::message(focus, 0x00D2, WPARAM(0), LPARAM(0)).ok()?;
+    (mask == 0 && foreground() == expected && ClassicSelection::focus().ok()? == focus)
+        .then_some(())
+}
+
+// Standard Win32 EDIT controls may lack a UIA text provider. WM_GETTEXT
+// starts at zero, so only use it when that prefix fits the caret budget.
+fn edit_context(
+    focus: HWND,
+    expected: usize,
+    caret: usize,
+    stop: std::sync::mpsc::Receiver<()>,
+    preview: impl FnOnce(),
+) -> Option<Vec<String>> {
+    let mut buffer = vec![0u16; caret + 250 + 1];
+    let read = ClassicSelection::message(
+        focus,
+        WM_GETTEXT,
+        WPARAM(buffer.len()),
+        LPARAM(buffer.as_mut_ptr() as isize),
+    )
+    .ok()?;
+    if read < caret || read >= buffer.len() {
+        return None;
+    }
+    let hints = crate::foreground_context::extract(&String::from_utf16_lossy(&buffer[..read]));
+    if !hints.is_empty() {
+        preview();
+    }
+    stop.recv().ok()?;
+    verify_edit(focus, expected)?;
+    Some(hints)
+}
+
+/// Read only a collapsed caret in the focused editor. Never walk up to the
+/// enclosing page, copy the selection, or read beyond the caret budget.
+pub fn caret_context(
+    expected: usize,
+    stop: std::sync::mpsc::Receiver<()>,
+    preview: impl FnOnce(),
+) -> Option<Vec<String>> {
+    use windows::Win32::UI::Accessibility::{
+        TextUnit_Character, UIA_DocumentControlTypeId, UIA_EditControlTypeId,
+    };
+    if foreground() != expected {
+        return None;
+    }
+    if let Ok(focus) = ClassicSelection::focus() {
+        let mut class = [0u16; 64];
+        let size = unsafe { GetClassNameW(focus, &mut class) };
+        if String::from_utf16_lossy(&class[..size.max(0) as usize]).eq_ignore_ascii_case("edit") {
+            verify_edit(focus, expected)?;
+            let (start, end) = ClassicSelection::endpoints(focus).ok()?;
+            if start != end {
+                return None;
+            }
+            if start <= 1000 {
+                return edit_context(focus, expected, start as usize, stop, preview);
+            }
+        }
+    }
+    unsafe {
+        CoInitializeEx(None, COINIT_MULTITHREADED).ok().ok()?;
+        let _apartment = Com;
+        let automation: IUIAutomation =
+            CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
+        let field = automation.GetFocusedElement().ok()?;
+        let same_field = || -> Option<()> {
+            let current = automation.GetFocusedElement().ok()?;
+            (foreground() == expected
+                && automation.CompareElements(&field, &current).ok()?.as_bool()
+                && current.CurrentHasKeyboardFocus().ok()?.as_bool()
+                && !current.CurrentIsPassword().ok()?.as_bool())
+            .then_some(())
+        };
+        same_field()?;
+        let kind = field.CurrentControlType().ok()?;
+        if kind != UIA_EditControlTypeId && kind != UIA_DocumentControlTypeId {
+            return None;
+        }
+        let pattern = field
+            .GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
+            .ok()?;
+        let ranges = pattern.GetSelection().ok()?;
+        if ranges.Length().ok()? != 1 {
+            return None;
+        }
+        let range = ranges.GetElement(0).ok()?.Clone().ok()?;
+        let start = TextPatternRangeEndpoint_Start;
+        let end = TextPatternRangeEndpoint_End;
+        if range.CompareEndpoints(start, &range, end).ok()? != 0 {
+            return None;
+        }
+        range
+            .MoveEndpointByUnit(start, TextUnit_Character, -1000)
+            .ok()?;
+        range
+            .MoveEndpointByUnit(end, TextUnit_Character, 250)
+            .ok()?;
+        require_editable(&range).ok()?;
+        same_field()?;
+        let hints = crate::foreground_context::extract(&range.GetText(1250).ok()?.to_string());
+        if !hints.is_empty() {
+            preview();
+        }
+        // The sender is dropped on cancellation. Keep COM objects on this
+        // thread to verify the destination once more when dictation stops.
+        stop.recv().ok()?;
+        same_field()?;
+        Some(hints)
     }
 }

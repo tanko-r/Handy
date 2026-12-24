@@ -677,7 +677,11 @@ impl ShortcutAction for TranscribeAction {
             streaming: model_supports_streaming,
             long_form: false,
         };
-        if live_decode(expected_model, settings.long_form_chunking) != LiveDecode::None {
+        // Context is verified at stop. Defer speculative chunks so batch
+        // models like Qwen3-ASR get the vocabulary even on the first chunk.
+        let enabled = settings.foreground_context && !settings.translate_to_english;
+        if live_decode(expected_model, settings.long_form_chunking && !enabled) != LiveDecode::None
+        {
             tm.start_stream();
         }
         let plan_elapsed = plan_started.elapsed();
@@ -702,9 +706,18 @@ impl ShortcutAction for TranscribeAction {
         );
         debug!("Microphone mode - always_on: {}", is_always_on);
 
+        use tauri::Emitter;
+        let handle = app.clone();
+        let _ = app.emit_to("main", "context-start", enabled);
+        let context = crate::foreground_context::capture(enabled, move || {
+            let app = handle.clone();
+            let _ = handle.run_on_main_thread(move || {
+                let _ = app.emit_to("recording_overlay", "context-ready", ());
+            });
+        });
         let mut recording_error: Option<anyhow::Error> = None;
         let recording_start_time = Instant::now();
-        match rm.try_start_recording(&binding_id, vad_policy) {
+        match rm.try_start_recording(&binding_id, vad_policy, context) {
             Ok(readiness) => {
                 debug!(
                     "Recording request accepted in {:?}; waiting for first microphone samples",
@@ -833,7 +846,7 @@ impl ShortcutAction for TranscribeAction {
             );
 
             let stop_recording_time = Instant::now();
-            if let Some(samples) = rm.stop_recording(&binding_id, cancel_generation) {
+            if let Some((samples, hints)) = rm.stop_recording(&binding_id, cancel_generation) {
                 // Read now: by the time transcribing ends, another take may
                 // have replaced it.
                 let input_silent = rm.last_input_silent();
@@ -873,7 +886,7 @@ impl ShortcutAction for TranscribeAction {
                     // otherwise a batch run of the samples. A cancel is surfaced
                     // as an error, so it never starts a batch run.
                     let transcription_time = Instant::now();
-                    let transcription_result = tm.transcribe_recording(samples);
+                    let transcription_result = tm.transcribe_recording(samples, &hints);
 
                     // Await WAV save and verify
                     let wav_saved = match wav_handle.await {

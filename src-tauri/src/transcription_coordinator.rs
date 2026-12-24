@@ -625,6 +625,17 @@ impl TranscriptionCoordinator {
                     };
 
                     let was_locked = state.is_recording_locked();
+                    let cmd = match cmd {
+                        Command::Input(input)
+                            if input.is_pressed
+                                && input.binding_id == "transcribe_with_post_process"
+                                && matches!(&state.stage, Stage::Recording(id) if id == "transcribe")
+                                && crate::settings::get_settings(&app).post_process_enabled =>
+                        {
+                            Command::FinishAndFormat
+                        }
+                        other => other,
+                    };
                     match cmd {
                         Command::FinishAndFormat => {
                             if let Some(binding) = state.on_finish_and_format() {

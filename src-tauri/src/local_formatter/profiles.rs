@@ -65,14 +65,8 @@ mod tests {
             }
         }
         // Spokenly cleanup-1 uses the publisher's plain-text format.
-        assert_eq!(
-            Profile::for_model("cleanup-1-q8_0.gguf"),
-            Profile::Spokenly
-        );
-        assert_eq!(
-            Profile::for_model("cleanup-1-q4_0.gguf"),
-            Profile::Spokenly
-        );
+        assert_eq!(Profile::for_model("cleanup-1-q8_0.gguf"), Profile::Spokenly);
+        assert_eq!(Profile::for_model("cleanup-1-q4_0.gguf"), Profile::Spokenly);
         assert_eq!(
             Profile::Spokenly.prompt("um hi there"),
             Some("text: um hi there\nout:".to_string())

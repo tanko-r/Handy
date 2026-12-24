@@ -978,15 +978,19 @@ impl TranscriptionManager {
     /// Transcribe a whole clip in batch: a re-transcribed history entry, or
     /// a file from the CLI.
     pub fn transcribe(&self, audio: Vec<f32>) -> Result<String> {
-        Ok(self.complete(Instant::now(), audio, None)?.text)
+        Ok(self.complete(Instant::now(), audio, None, &[])?.text)
     }
 
     /// Transcribe a finished recording: what its live decode produced, or a
     /// batch run of the whole recording when there is no live result.
-    pub fn transcribe_recording(&self, samples: Vec<f32>) -> Result<Transcription> {
+    pub fn transcribe_recording(
+        &self,
+        samples: Vec<f32>,
+        hints: &[String],
+    ) -> Result<Transcription> {
         let started = Instant::now();
         let live = self.finalize_live(samples.len())?;
-        self.complete(started, samples, live)
+        self.complete(started, samples, live, hints)
     }
 
     /// The final text of one transcription, from its live result or else a
@@ -996,6 +1000,7 @@ impl TranscriptionManager {
         started: Instant,
         audio: Vec<f32>,
         live: Option<RunOutcome>,
+        hints: &[String],
     ) -> Result<Transcription> {
         #[cfg(debug_assertions)]
         if std::env::var("HANDY_FORCE_TRANSCRIPTION_FAILURE").is_ok() {
@@ -1015,15 +1020,35 @@ impl TranscriptionManager {
             });
         }
 
-        let outcome = match live {
-            Some(outcome) => outcome,
-            None => self.decode_batch(audio)?,
+        let (outcome, prompted) = match live {
+            Some(outcome) => (outcome, false),
+            None => self.decode_batch(audio, hints)?,
         };
         let settings = get_settings(&self.app_handle);
         let language = outcome
             .setup
             .spoken_language(outcome.model_detected_language.as_deref());
-        let final_result = finish_text(outcome, &settings);
+        // Live sessions have already started decoding by the time hints arrive.
+        let mut final_result = finish_text(outcome, &settings);
+        if !hints.is_empty() && !settings.translate_to_english {
+            let usage = if prompted {
+                "vocabulary"
+            } else {
+                let corrected = crate::foreground_context::correct(
+                    &final_result,
+                    hints,
+                    &settings.custom_words,
+                );
+                let changed = corrected != final_result;
+                final_result = corrected;
+                if changed {
+                    "corrected"
+                } else {
+                    "unchanged"
+                }
+            };
+            let _ = self.app_handle.emit_to("main", "context-usage", usage);
+        }
 
         let translation_note = if settings.translate_to_english {
             " (translated)"
@@ -1060,13 +1085,24 @@ impl TranscriptionManager {
 
     /// Decode a whole clip with the loaded model, loading it first if a load
     /// is under way.
-    fn decode_batch(&self, audio: Vec<f32>) -> Result<RunOutcome> {
+    fn decode_batch(&self, audio: Vec<f32>, hints: &[String]) -> Result<(RunOutcome, bool)> {
         // A cancel from here on (during the model-load wait or chunk planning
         // included) stops every run of this transcription.
         let mark = self.engine.cancel_mark();
         self.touch_activity();
-        let batch = self.batch_context(&audio)?;
-        self.transcribe_cpp(mark, batch, audio)
+        let mut batch = self.batch_context(&audio)?;
+        let prompted = !hints.is_empty()
+            && batch.info.supports_vocabulary
+            && !batch.settings.translate_to_english;
+        if prompted {
+            let words = &mut batch.setup.run_options.vocabulary;
+            for hint in hints {
+                if !words.iter().any(|word| word.eq_ignore_ascii_case(hint)) {
+                    words.push(hint.clone());
+                }
+            }
+        }
+        Ok((self.transcribe_cpp(mark, batch, audio)?, prompted))
     }
 
     /// Waits out any model load, then reads what a batch transcription of

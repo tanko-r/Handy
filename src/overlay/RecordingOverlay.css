@@ -319,6 +319,28 @@
   animation: sdot-pulse 1.9s infinite;
 }
 /* A quiet neutral dot while the host has not delivered its first sample yet. */
+.sdot.ready.context {
+  outline: 1.5px solid var(--s-accent);
+  outline-offset: 2px;
+}
+.format-mark {
+  width: 16px;
+  height: 16px;
+  color: var(--s-accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .format-mark {
+    animation: format-breathe 1.3s ease-in-out infinite alternate;
+  }
+}
+@keyframes format-breathe {
+  from {
+    opacity: 0.55;
+  }
+  to {
+    opacity: 1;
+  }
+}
 .sdot.arming {
   background: var(--s-muted);
   opacity: 0.45;

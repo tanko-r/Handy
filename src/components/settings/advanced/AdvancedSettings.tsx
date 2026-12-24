@@ -1,3 +1,6 @@
+import { useOsType } from "../../../hooks/useOsType";
+import { ToggleSwitch } from "../../ui/ToggleSwitch";
+import { ContextInspector } from "./ContextInspector";
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { ShowOverlay } from "../ShowOverlay";
@@ -29,7 +32,8 @@ import { VadBackendSelector } from "../VadBackendSelector";
 
 export const AdvancedSettings: React.FC = () => {
   const { t } = useTranslation();
-  const { getSetting } = useSettings();
+  const { getSetting, updateSetting, isUpdating } = useSettings();
+  const os = useOsType();
   const experimentalEnabled = getSetting("experimental_enabled") || false;
 
   return (
@@ -54,6 +58,20 @@ export const AdvancedSettings: React.FC = () => {
         <VoiceActivityDetection descriptionMode="tooltip" grouped={true} />
         <LongFormChunking descriptionMode="tooltip" grouped={true} />
         <FillerWordRemoval descriptionMode="tooltip" grouped={true} />
+        {os === "windows" && (
+          <ToggleSwitch
+            checked={getSetting("foreground_context") ?? false}
+            onChange={(enabled) => updateSetting("foreground_context", enabled)}
+            isUpdating={isUpdating("foreground_context")}
+            label={t("settings.advanced.foregroundContext.title")}
+            description={t("settings.advanced.foregroundContext.description")}
+            descriptionMode="inline"
+            grouped
+          />
+        )}
+        {os === "windows" && getSetting("foreground_context") && (
+          <ContextInspector />
+        )}
         <CustomWords descriptionMode="tooltip" grouped />
         <AppendTrailingSpace descriptionMode="tooltip" grouped={true} />
       </SettingsGroup>

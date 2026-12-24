@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import re
+from patch.package import build_patch
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
@@ -27,11 +28,11 @@ def digest(path):
 
 
 def build(runtime, models):
-    variant = "With-Models" if models else "No-Models"
+    variant = "Full"
     output = ROOT / f"Handy-{VERSION}-Windows-x64-{variant}.zip"
     temp = output.with_suffix(".tmp")
     with ZipFile(runtime) as source, ZipFile(temp, "w") as archive:
-        for name in ("download/README.txt", "download/START-HANDY.cmd", "Import-Handy.ps1"):
+        for name in ("download/README.txt", "download/START.cmd", "Import-Handy.ps1"):
             content = (ROOT / name).read_text(encoding="ascii").replace("\n", "\r\n")
             if name.endswith(".ps1"):
                 name = APP + name
@@ -75,7 +76,9 @@ if __name__ == "__main__":
     resource = f"ProductVersion\0{VERSION}\0".encode("utf-16le")
     if not re.fullmatch(r"\d+\.\d+\.\d+", VERSION) or resource not in EXE.read_bytes():
         parser.error("Rebuild the Windows executable with the current version first")
-    small = build(args.runtime, {})
+    small = ROOT / f"Handy-{VERSION}-Windows-x64-Update.zip"
+    build_patch(small)
+    print(small, flush=True)
     full = build(args.runtime, dict(zip(MODELS, (args.speech, args.cleanup))))
     (ROOT / "SHA256SUMS.txt").write_text(
         "".join(f"{digest(path)}  {path.name}\n" for path in (small, full)), encoding="ascii"

@@ -6,8 +6,7 @@ set "HANDY_FROM=%~1"
 if not exist "%APP%\handy.exe" goto incomplete
 if not exist "%APP%\portable" goto incomplete
 if defined HANDY_FROM goto models
-if not exist "%APP%\Data\.ready" goto setup
-if exist "%APP%\Data\models\cohere-transcribe-2.0-nano-Q8_0.gguf" goto launch
+if exist "%APP%\Data\.ready" goto launch
 
 :setup
 echo Quit any previous copy of Handy before upgrading.
@@ -30,10 +29,6 @@ set "HANDY_MODE=Models"
 if errorlevel 1 goto failed
 
 :ready
-if not exist "%APP%\Data\models\cohere-transcribe-2.0-nano-Q8_0.gguf" (
-    echo The Cohere speech model is missing. See README.txt for model setup.
-    goto failed
-)
 if not exist "%APP%\Data\text-models\*.gguf" echo No cleanup model found. Use Ctrl+Space for speech only.
 echo ready>"%APP%\Data\.ready"
 :launch
@@ -43,7 +38,7 @@ echo Handy could not start. Check for a Windows error message.
 goto failed
 
 :incomplete
-echo Extract the entire ZIP and keep Handy_Source beside START-HANDY.cmd.
+echo Extract the entire ZIP and keep Handy_Source beside START.cmd.
 :failed
 pause
 exit /b 1

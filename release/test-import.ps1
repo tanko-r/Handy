@@ -1,4 +1,4 @@
-# Run against a freshly built No-Models ZIP. No real user data is used.
+# Run against a freshly built Full ZIP. No real user data is used.
 param([Parameter(Mandatory)][string]$Zip)
 $ErrorActionPreference = 'Stop'
 $root = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
@@ -11,6 +11,9 @@ try {
     foreach ($folder in 'models', 'text-models', 'recordings') {
         [IO.Directory]::CreateDirectory((Join-Path $old $folder)) | Out-Null
     }
+    $snapshot = 'huggingface/hub/models--example--speech/snapshots/0123456789012345678901234567890123456789'
+    [IO.Directory]::CreateDirectory((Join-Path $old $snapshot)) | Out-Null
+    [IO.File]::WriteAllText((Join-Path $old "$snapshot/unfinished.gguf.partial"), 'skip')
     $files = @{
         'settings_store.json' = '{"settings":{"test":true}}'
         'history.db' = 'history'
@@ -18,6 +21,8 @@ try {
         'history.db-shm' = 'shm'
         'recordings/a.wav' = 'audio'
         'models/speech.gguf' = 'speech'
+        'models/legacy.bin' = 'legacy'
+        "$snapshot/cached.gguf" = 'cached'
         'text-models/cleanup.gguf' = 'cleanup'
     }
     foreach ($key in $files.Keys) { [IO.File]::WriteAllText((Join-Path $old $key), $files[$key]) }
@@ -33,6 +38,7 @@ try {
         Check ([IO.File]::ReadAllText((Join-Path $new $key)) -eq $files[$key]) "missing $key"
         Check ([IO.File]::ReadAllText((Join-Path $old $key)) -eq $files[$key]) "modified source $key"
     }
+    Check (!(Test-Path -LiteralPath (Join-Path $new "$snapshot/unfinished.gguf.partial"))) 'copied partial'
     [IO.File]::WriteAllText((Join-Path $new 'models/speech.gguf'), 'keep')
     & $script -Mode Models -Source $old -Destination $new
     Check ([IO.File]::ReadAllText((Join-Path $new 'models/speech.gguf')) -eq 'keep') 'overwrote model'
